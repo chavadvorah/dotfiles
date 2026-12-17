@@ -1,5 +1,6 @@
 """PreToolUse guard for Bash/PowerShell: deny heredocs and long or quote-heavy
-inline commands. Those break easily on Windows; write a script file instead.
+inline commands, on every OS. Their quoting breaks easily (on Linux too);
+write a script file instead.
 
 Reads the hook payload from stdin. Prints a deny decision as JSON when a rule
 hits; prints nothing (allow) otherwise. Any internal error fails open.
@@ -72,7 +73,7 @@ def main():
         "Blocked by inline_command_guard: this command "
         + "; ".join(problems)
         + ". The user requires that heredocs and long or nested-quote inline commands are "
-        "never used on this Windows machine. Instead: write the code to a script file with "
+        "never used, on Windows or Linux. Instead: write the code to a script file with "
         "the Write tool (in the session scratchpad, or the project if it belongs there), then "
         "run it with a short command such as `python C:/path/script.py args` or "
         "`pwsh -File C:/path/script.ps1`. To create or change files, use Write/Edit directly. "

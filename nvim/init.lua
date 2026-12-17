@@ -592,11 +592,22 @@ cmd("VimRestart", "source $MYVIMRC", {})
 local is_windows = vim.fn.has("win32") == 1
 local vifmrc = is_windows and (vim.env.APPDATA .. "/Vifm/vifmrc") or "~/.config/vifm/vifmrc"
 cmd("VifmConfig", "tab drop " .. vifmrc, {})
--- Opens .bashrc in a new tab (Linux)
-if not is_windows then
-    cmd("BashConfig", "tab drop ~/.bashrc", {})
-    vim.cmd("cnoreabbrev bashrc BashConfig")
-end
+-- Opens the shell's config in a new tab: the pwsh $PROFILE on Windows,
+-- ~/.bashrc elsewhere. pwsh is asked for $PROFILE only when the command runs
+-- (Documents can be redirected, e.g. into OneDrive)
+cmd("ShellConfig", function()
+    local file = "~/.bashrc"
+    if is_windows then
+        local out = vim.fn.system({ "pwsh", "-NoLogo", "-NoProfile", "-Command", "$PROFILE" })
+        if vim.v.shell_error ~= 0 then
+            vim.notify("ShellConfig: couldn't ask pwsh for $PROFILE", vim.log.levels.ERROR)
+            return
+        end
+        file = vim.trim(out)
+    end
+    vim.cmd("tab drop " .. vim.fn.fnameescape(vim.fn.expand(file)))
+end, {})
+vim.cmd("cnoreabbrev shellrc ShellConfig")
 -- Browses open tabs with fzf
 cmd("Tabs", function() select_tab() end, {})
 
