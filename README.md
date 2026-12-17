@@ -31,23 +31,29 @@ back into the repo.
 
 ## New machine
 
-You need git to clone the repo; Python isn't needed.
+Nothing needs to be installed first, not even git or Python. Download the
+binary for your OS from the latest GitHub Release and run it:
 
-**Windows**
-```
-git clone <repo-url> $HOME\dotfiles
-cd $HOME\dotfiles
-.\bin\dotfiles-windows-x64.exe install --dry-run   # see what it will do
-.\bin\dotfiles-windows-x64.exe install
-```
+- Windows: `dotfiles-windows-x64.exe` (double-click it, or run it in a
+  terminal; SmartScreen may warn because it isn't signed: More info → Run anyway)
+- Linux: `dotfiles-linux-x64`, then `chmod +x dotfiles-linux-x64 && ./dotfiles-linux-x64`
 
-**Linux**
-```
-git clone <repo-url> ~/dotfiles
-cd ~/dotfiles
-./bin/dotfiles-linux-x64 install --dry-run
-./bin/dotfiles-linux-x64 install
-```
+Started with no command, outside a clone, it runs `bootstrap`:
+
+1. installs git if it's missing (Windows: PortableGit, which includes Git
+   Bash; Linux: pacman or apt),
+2. clones this repo to `~/dotfiles` (or updates it if it's already there),
+3. copies itself into `~/dotfiles/bin/` for everyday use,
+4. runs `install` (config files) and then the setup checklist.
+
+It asks once before starting. `bootstrap --dir <folder>` clones elsewhere;
+`--repo <url>` clones another repo (the URL is built into the binary).
+
+Afterwards, run commands from the clone:
+`~/dotfiles/bin/dotfiles-windows-x64.exe status` (or `python dotfiles.py ...`).
+
+**By hand**, if git is already there: clone the repo and run
+`python dotfiles.py install --dry-run`, then `install`.
 
 `install` backs up any file it replaces as `<name>.bak-<date-time>` next to it,
 and clones the vifm color schemes if they're missing. Files that already match
@@ -109,15 +115,21 @@ real location on each OS, then run `save`. Add `executable = true` for
 scripts. To add a program to the checklist, add a `[[program]]` to
 `programs.toml` (its header explains the fields).
 
-## Rebuilding the binaries
+## Rebuilding and releasing the binaries
 
-After changing `dotfiles.py` or `dotfiles_setup/`, rebuild so the binaries
-match:
+The binaries aren't in git (`bin/` is ignored); they're published as GitHub
+Release files. After changing `dotfiles.py`, `dotfiles_setup/` or
+`programs.toml`, push, rebuild both, then release:
 
 ```
 python dotfiles.py build                # Windows -> bin/dotfiles-windows-x64.exe
 wsl -- python3 dotfiles.py build        # Linux   -> bin/dotfiles-linux-x64
+python dotfiles.py release              # new release vYYYY.MM.DD with both
 ```
+
+`build` stores the repo's `origin` URL in the binary (that's what bootstrap
+clones) and packs in `programs.toml`. `release` needs `gh`, signed in, and
+warns if a binary is older than the code.
 
 `build` uses the PyInstaller installed for the Python running it. If there is
 none (as in WSL), it installs one into a separate cache folder
