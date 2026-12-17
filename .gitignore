@@ -1,3 +1,5 @@
 __pycache__/
 *.spec
 build/
+bin/
+dotfiles_setup/_build_info.py

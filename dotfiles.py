@@ -14,9 +14,13 @@ edit them as usual, then run `save` to copy them into this repo and commit.
            and Windows settings
   git-identity  set the git name and email for this machine
   build    build the standalone binary for this OS into bin/ (needs Python)
+  release  upload bin/'s binaries to a new GitHub Release
+  bootstrap  new machine: install git, clone the repo, then install
 
 Runs as `python dotfiles.py <command>` or, without Python installed, as
-bin/dotfiles-windows-x64.exe / bin/dotfiles-linux-x64 <command>.
+bin/dotfiles-windows-x64.exe / bin/dotfiles-linux-x64 <command>. A binary
+downloaded on its own (not inside a clone) runs bootstrap when started
+with no command.
 """
 
 import argparse
@@ -33,11 +37,30 @@ from pathlib import Path
 
 # ─── Locations ──────────────────────────────────────────────────────────────
 
-def repo_root() -> Path:
-    # The binaries live in <repo>/bin; the script lives in <repo>
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent.parent
-    return Path(__file__).resolve().parent
+FROZEN = getattr(sys, "frozen", False)
+DEFAULT_CLONE = Path.home() / "dotfiles"
+
+
+def repo_root() -> Path | None:
+    """The repo this runs from: the script's folder, or for a binary, the repo
+    whose bin/ holds it. None when the binary was downloaded on its own."""
+    here = Path(sys.executable).resolve().parent.parent if FROZEN else Path(__file__).resolve().parent
+    return here if (here / "manifest.toml").exists() else None
+
+
+def bundled(name: str) -> Path:
+    """A file packed into the binary (or next to the script)."""
+    base = Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parent
+    return base / name
+
+
+def built_repo_url() -> str:
+    """The repo URL stored in the binary by `build` (empty if none)."""
+    try:
+        from dotfiles_setup._build_info import REPO_URL
+        return REPO_URL
+    except ImportError:
+        return ""
 
 
 def os_key() -> str:
@@ -147,10 +170,11 @@ def state(entry: Entry) -> str:
     return "ok" if same_content(entry.repo, entry.real) else "differs"
 
 
-def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+def git(root: Path, *args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
     if not shutil.which("git"):
         sys.exit("git is not installed or not on PATH")
-    return subprocess.run(["git", "-C", str(root), *args], check=check)
+    return subprocess.run(["git", "-C", str(root), *args], check=check,
+                          capture_output=capture, text=capture)
 
 
 def timestamp() -> str:
@@ -342,13 +366,87 @@ def cmd_install(root: Path, args) -> int:
     return cmd_setup(root, args)
 
 
+def cmd_bootstrap(root: Path | None, args) -> int:
+    """New machine: install git if needed, clone the repo, put this binary in
+    its bin/, then run install (configs, then the setup checklist)."""
+    url = args.repo or built_repo_url()
+    dest = Path(args.dir).expanduser() if args.dir else DEFAULT_CLONE
+    if not url:
+        try:
+            url = input("Dotfiles repo URL to clone: ").strip()
+        except EOFError:
+            url = ""
+        if not url:
+            print("No repo URL; pass --repo <url>.")
+            return 1
+    print("Setting up this machine from your dotfiles:\n"
+          f"  1. install git, if it's missing\n"
+          f"  2. clone {url}\n     into {dest} (or update it, if it's already there)\n"
+          f"  3. copy the config files into place (anything replaced is backed up)\n"
+          f"  4. open the setup checklist for programs and accounts")
+    if not args.yes:
+        try:
+            if input("Continue? [Y/n] ").strip().lower() not in ("", "y", "yes"):
+                print("Nothing was changed.")
+                return 1
+        except EOFError:
+            print("\nNot run from a terminal: pass --yes to go ahead.")
+            return 1
+
+    # 1. git (Windows: also look for one installed since this terminal opened)
+    if not shutil.which("git"):
+        from dotfiles_setup.installers import refresh_path_from_registry
+        refresh_path_from_registry()
+    if not shutil.which("git"):
+        print("\nInstalling git ...")
+        with open(bundled("programs.toml"), "rb") as f:
+            catalog = tomllib.load(f)
+        from dotfiles_setup import Context, run_setup
+        run_setup(Context(placeholders(), os_key()), catalog, git_identity_file(),
+                  setup_git_identity, assume_yes=True, list_only=False,
+                  only={"git"}, prefer="release")
+        if not shutil.which("git"):
+            print("git still isn't available; install it, then run this again.")
+            return 1
+
+    # 2. clone, or update an existing clone
+    if (dest / "manifest.toml").exists() and (dest / ".git").exists():
+        print(f"\n{dest} is already there; updating it ...")
+        if subprocess.run(["git", "-C", str(dest), "pull", "--ff-only"]).returncode != 0:
+            print("  couldn't update it (local changes?); going on with it as it is.")
+    elif dest.exists() and any(dest.iterdir()):
+        print(f"{dest} exists and isn't your dotfiles repo; pass --dir <folder>.")
+        return 1
+    else:
+        print(f"\nCloning into {dest} ...")
+        if subprocess.run(["git", "clone", url, str(dest)]).returncode != 0:
+            return 1
+
+    # This binary goes into the clone's bin/ (not tracked), for everyday use
+    if FROZEN:
+        target = dest / "bin" / Path(sys.executable).name
+        if Path(sys.executable).resolve() != target.resolve():
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(sys.executable, target)
+            print(f"  copied this program to {target}")
+
+    # 3 + 4. configs, then the checklist
+    print()
+    args.dry_run, args.no_setup = False, False
+    code = cmd_install(dest, args)
+    print(f"\nFrom now on, run commands from the repo: {dest}")
+    return code
+
+
 def cmd_setup(root: Path, args) -> int:
     from dotfiles_setup import Context, run_setup
     with open(root / "programs.toml", "rb") as f:
         catalog = tomllib.load(f)
     ctx = Context(placeholders(), os_key())
+    only = {k.strip() for k in getattr(args, "only", "").split(",") if k.strip()} or None
     return run_setup(ctx, catalog, git_identity_file(), setup_git_identity,
-                     assume_yes=args.yes, list_only=args.list)
+                     assume_yes=args.yes, list_only=args.list, only=only,
+                     prefer=getattr(args, "prefer", None))
 
 
 def cmd_git_identity(root: Path, args) -> int:
@@ -384,15 +482,65 @@ def cmd_build(root: Path, args) -> int:
             subprocess.run([str(venv_python), "-m", "pip", "install", "-q", "pyinstaller"],
                            check=True)
 
+    # Store the repo's URL in the binary, so on a new machine it knows what
+    # to clone (https, so a public repo clones without signing in)
+    url = git(root, "remote", "get-url", "origin", check=False, capture=True).stdout.strip()
+    if url.startswith("git@github.com:"):
+        url = "https://github.com/" + url[len("git@github.com:"):]
+    if not url:
+        print("Note: no `origin` remote, so the binary won't know what to clone "
+              "(bootstrap will ask for the URL).")
+    (root / "dotfiles_setup" / "_build_info.py").write_text(
+        f'"""Written by `dotfiles.py build`; not tracked."""\nREPO_URL = {url!r}\n', encoding="utf-8")
+
     subprocess.run([
         str(build_python), "-m", "PyInstaller", "--onefile", "--noconfirm", "--log-level", "WARN",
         "--name", name,
         "--distpath", str(root / "bin"),
         "--workpath", str(cache / "work"),
         "--specpath", str(cache),
+        # bootstrap needs the program list before the repo is cloned
+        "--add-data", f"{root / 'programs.toml'}{os.pathsep}.",
+        "--hidden-import", "dotfiles_setup._build_info",
         str(root / "dotfiles.py"),
     ], check=True)
-    print(f"Built bin/{name}{'.exe' if os_key() == 'windows' else ''}")
+    print(f"Built bin/{name}{'.exe' if os_key() == 'windows' else ''}"
+          + (f" (clones {url})" if url else ""))
+    return 0
+
+
+def cmd_release(root: Path, args) -> int:
+    """Uploads bin/'s binaries to a new GitHub Release, so a new machine can
+    download one from .../releases/latest/download/<name>."""
+    if not shutil.which("gh"):
+        sys.exit("release needs the GitHub CLI (gh), signed in: dotfiles setup --only gh,gh-login")
+    binaries = sorted(p for p in (root / "bin").glob("dotfiles-*") if p.is_file())
+    if not binaries:
+        sys.exit("No binaries in bin/: run build first (on Windows and in WSL).")
+    # Warn about binaries older than the code they're built from
+    newest_source = max(p.stat().st_mtime for p in
+                        [root / "dotfiles.py", root / "programs.toml", *root.glob("dotfiles_setup/*.py")])
+    stale = [p.name for p in binaries if p.stat().st_mtime < newest_source]
+    if stale:
+        print(f"Older than the code (rebuild them first?): {', '.join(stale)}")
+    if git(root, "status", "--porcelain", check=False, capture=True).stdout.strip():
+        print("Note: there are uncommitted changes; the release is of the last pushed commit.")
+    branch = git(root, "branch", "--show-current", capture=True).stdout.strip()
+    base = "v" + datetime.date.today().strftime("%Y.%m.%d")
+    existing = set(subprocess.run(["gh", "release", "list", "--json", "tagName", "--jq", ".[].tagName"],
+                                  cwd=root, capture_output=True, text=True).stdout.split())
+    tag, n = base, 2
+    while tag in existing:
+        tag, n = f"{base}.{n}", n + 1
+    print(f"Release {tag} from {branch}: {', '.join(p.name for p in binaries)}")
+    if not args.yes:
+        if input("Upload? [y/N] ").strip().lower() not in ("y", "yes"):
+            return 1
+    subprocess.run(["gh", "release", "create", tag, *map(str, binaries), "--target", branch,
+                    "--title", f"dotfiles {tag}",
+                    "--notes", "Download the binary for your OS and run it on a new machine: it "
+                               "installs git, clones this repo and sets everything up."],
+                   cwd=root, check=True)
     return 0
 
 
@@ -416,14 +564,41 @@ def main() -> int:
     p = sub.add_parser("setup", help="checklist to install programs, toolchains and accounts")
     p.add_argument("-y", "--yes", action="store_true", help="run the checked items without the checklist")
     p.add_argument("--list", action="store_true", help="only show what's installed and what's missing")
+    p.add_argument("--only", default="", metavar="IDS",
+                   help="comma-separated items to show/install, e.g. git,gh,gh-login")
+    p.add_argument("--prefer", choices=["build", "release", "pkg"],
+                   help="install method to pick where a program offers it")
     sub.add_parser("git-identity", help="set the git name and email for this machine")
     sub.add_parser("build", help="build the standalone binary for this OS into bin/")
+    p = sub.add_parser("release", help="upload bin/'s binaries to a new GitHub Release")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before uploading")
+    p = sub.add_parser("bootstrap", help="new machine: install git, clone the repo, install everything")
+    p.add_argument("--repo", help="repo URL to clone (default: the one built into this binary)")
+    p.add_argument("--dir", help=f"where to clone it (default: {DEFAULT_CLONE})")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before starting")
     args = parser.parse_args()
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
                 "install": cmd_install, "setup": cmd_setup,
-                "git-identity": cmd_git_identity, "build": cmd_build}
-    return commands[args.command or "status"](repo_root(), args)
+                "git-identity": cmd_git_identity, "build": cmd_build,
+                "release": cmd_release, "bootstrap": cmd_bootstrap}
+    root = repo_root()
+    command = args.command
+    if root is None and command in (None, "install"):
+        # A downloaded binary, outside any clone: set the machine up
+        command = "bootstrap"
+        for name, value in (("repo", None), ("dir", None), ("yes", False)):
+            if not hasattr(args, name):
+                setattr(args, name, value)
+    if root is None and command not in ("bootstrap", "setup"):
+        sys.exit(f"Not inside the dotfiles repo. Run with no command to clone it to "
+                 f"{DEFAULT_CLONE} and set up this machine, or run from the repo.")
+    if command == "setup" and root is None:
+        root = bundled("programs.toml").parent  # the program list packed into the binary
+    code = commands[command or "status"](root, args)
+    if command == "bootstrap" and FROZEN and os_key() == "windows" and sys.stdin.isatty():
+        input("\nPress Enter to close.")  # double-clicked: keep the window open
+    return code
 
 
 if __name__ == "__main__":

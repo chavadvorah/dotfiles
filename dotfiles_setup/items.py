@@ -392,31 +392,53 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
 
 # ─── Assembling and running ─────────────────────────────────────────────────
 
-def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable) -> list[Item]:
+def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable,
+                only: set | None = None) -> list[Item]:
+    """All checklist items, or with `only`, just those keys (plus the
+    toolchains their builds need), so fewer version checks are made."""
     programs = [(p, p[ctx.os]) for p in catalog.get("program", []) if ctx.os in p]
+    if only:
+        needs = {n for p, s in programs if p["id"] in only for n in s.get("build", {}).get("needs", [])}
+        programs = [(p, s) for p, s in programs if p["id"] in only | needs]
+    makers = {
+        "font": (font_item, ctx, catalog),
+        "nvim-plugins": (nvim_plugins_item, ctx),
+        "git-identity": (git_identity_item, ctx, identity_file, set_identity),
+        "ssh": (ssh_item, ctx),
+        "gh-login": (gh_login_item, ctx),
+        "claude-login": (claude_login_item, ctx),
+        "claude-plugins": (claude_plugins_item, ctx, catalog),
+    }
+    if WINDOWS:
+        makers["windows"] = (windows_items, ctx, identity_file)
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         infos = list(pool.map(lambda ps: detect_program(ctx, *ps), programs))
-        extra = {
-            "font": pool.submit(font_item, ctx, catalog),
-            "nvim": pool.submit(nvim_plugins_item, ctx),
-            "identity": pool.submit(git_identity_item, ctx, identity_file, set_identity),
-            "ssh": pool.submit(ssh_item, ctx),
-            "gh": pool.submit(gh_login_item, ctx),
-            "claude-login": pool.submit(claude_login_item, ctx),
-            "claude-plugins": pool.submit(claude_plugins_item, ctx, catalog),
-        }
-        if WINDOWS:
-            extra["windows"] = pool.submit(windows_items, ctx, identity_file)
-        extra = {k: f.result() for k, f in extra.items()}
+        futures = {k: pool.submit(*m) for k, m in makers.items()
+                   if not only or k in only or k == "windows"}
+        extra = {k: f.result() for k, f in futures.items()}
 
     prog_items = [program_item(ctx, p, s, info) for (p, s), info in zip(programs, infos)]
     items = [i for i in prog_items if i.group != ACCOUNTS]
-    items += [extra["font"], extra["nvim"]]
-    items += [extra["identity"], extra["ssh"], extra["gh"]]
+    items += [extra[k] for k in ("font", "nvim-plugins", "git-identity", "ssh", "gh-login") if k in extra]
     items += [i for i in prog_items if i.group == ACCOUNTS]
-    items += [extra["claude-login"], extra["claude-plugins"]]
+    items += [extra[k] for k in ("claude-login", "claude-plugins") if k in extra]
     items += extra.get("windows", [])
+    if only:
+        items = [i for i in items if i.key in only or i.key in needs]
     return [i.finalize() for i in items]
+
+
+def select_only(items: list[Item], only: set, prefer: str | None) -> None:
+    """--only: check each named item that isn't already fine; --prefer picks
+    its install method when it has that one (e.g. release, for a quick start)."""
+    for i in items:
+        if i.key not in only:
+            continue
+        if prefer and prefer in i.methods:
+            i.method = i.methods.index(prefer)
+        if not (i.tone == "ok" and i.locked):
+            i.checked = True
+            i.default_checked = True
 
 
 def update_deps(items: list[Item]) -> None:
@@ -446,18 +468,38 @@ def print_table(items: list[Item]) -> None:
         print(f"  {box} {i.label:<30} {i.status:<44} {method}")
 
 
+def stdin_is_terminal() -> bool:
+    """isatty(), except that on Windows it also says True for NUL; a real
+    console is one that GetConsoleMode accepts."""
+    if not sys.stdin.isatty():
+        return False
+    if not WINDOWS:
+        return True
+    import ctypes
+    import msvcrt
+    mode = ctypes.c_uint32()
+    handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+
+
 def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable,
-              assume_yes: bool, list_only: bool) -> int:
+              assume_yes: bool, list_only: bool, only: set | None = None,
+              prefer: str | None = None) -> int:
     print("Checking what's installed and the latest versions ...", flush=True)
     inst.add_user_bin_to_path(ctx)
-    items = build_items(ctx, catalog, identity_file, set_identity)
+    items = build_items(ctx, catalog, identity_file, set_identity, only)
+    if only:
+        unknown = only - {i.key for i in items}
+        if unknown:
+            print(f"  (not on this OS's checklist: {', '.join(sorted(unknown))})")
+        select_only(items, only, prefer)
     update_deps(items)
     title = "dotfiles setup" + (f"  (test mode: {ctx.home})" if ctx.test_mode else "")
     if list_only:
         print_table(items)
         return 0
     if not assume_yes:
-        if not sys.stdin.isatty():
+        if not stdin_is_terminal():
             print_table(items)
             print("\nRun setup in a terminal to choose, or pass --yes to run the checked items.")
             return 1
