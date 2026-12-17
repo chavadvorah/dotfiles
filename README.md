@@ -32,11 +32,19 @@ back into the repo.
 ## New machine
 
 Nothing needs to be installed first, not even git or Python. Download the
-binary for your OS from the latest GitHub Release and run it:
+binary for your OS from the
+[latest GitHub Release](https://github.com/chavadvorah/dotfiles/releases/latest)
+and run it:
 
-- Windows: `dotfiles-windows-x64.exe` (double-click it, or run it in a
-  terminal; SmartScreen may warn because it isn't signed: More info → Run anyway)
-- Linux: `dotfiles-linux-x64`, then `chmod +x dotfiles-linux-x64 && ./dotfiles-linux-x64`
+- Windows: [`dotfiles-windows-x64.exe`](https://github.com/chavadvorah/dotfiles/releases/latest/download/dotfiles-windows-x64.exe)
+  (double-click it, or run it in a terminal; SmartScreen may warn because it
+  isn't signed: More info → Run anyway)
+- Linux: [`dotfiles-linux-x64`](https://github.com/chavadvorah/dotfiles/releases/latest/download/dotfiles-linux-x64)
+
+  ```sh
+  curl -LO https://github.com/chavadvorah/dotfiles/releases/latest/download/dotfiles-linux-x64
+  chmod +x dotfiles-linux-x64 && ./dotfiles-linux-x64
+  ```
 
 Started with no command, outside a clone, it runs `bootstrap`:
 
