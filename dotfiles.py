@@ -490,8 +490,10 @@ def cmd_build(root: Path, args) -> int:
     if not url:
         print("Note: no `origin` remote, so the binary won't know what to clone "
               "(bootstrap will ask for the URL).")
-    (root / "dotfiles_setup" / "_build_info.py").write_text(
-        f'"""Written by `dotfiles.py build`; not tracked."""\nREPO_URL = {url!r}\n', encoding="utf-8")
+    info = root / "dotfiles_setup" / "_build_info.py"
+    text = f'"""Written by `dotfiles.py build`; not tracked."""\nREPO_URL = {url!r}\n'
+    if not info.is_file() or info.read_text(encoding="utf-8") != text:
+        info.write_text(text, encoding="utf-8")
 
     subprocess.run([
         str(build_python), "-m", "PyInstaller", "--onefile", "--noconfirm", "--log-level", "WARN",
@@ -518,8 +520,10 @@ def cmd_release(root: Path, args) -> int:
     if not binaries:
         sys.exit("No binaries in bin/: run build first (on Windows and in WSL).")
     # Warn about binaries older than the code they're built from
-    newest_source = max(p.stat().st_mtime for p in
-                        [root / "dotfiles.py", root / "programs.toml", *root.glob("dotfiles_setup/*.py")])
+    # (_build_info.py is left out: each build rewrites it)
+    sources = [root / "dotfiles.py", root / "programs.toml",
+               *(p for p in root.glob("dotfiles_setup/*.py") if p.name != "_build_info.py")]
+    newest_source = max(p.stat().st_mtime for p in sources)
     stale = [p.name for p in binaries if p.stat().st_mtime < newest_source]
     if stale:
         print(f"Older than the code (rebuild them first?): {', '.join(stale)}")
