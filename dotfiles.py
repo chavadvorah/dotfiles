@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""dotfiles: keep the config files listed in manifest.toml in sync with this repo.
+
+The real files (where each program reads them) are the source of truth:
+edit them as usual, then run `save` to copy them into this repo and commit.
+
+  status   show which files differ between this repo and their real locations
+  diff     show the differences line by line
+  save     copy the real files into this repo and commit them
+  install  copy this repo's files to their real locations (new machine);
+           anything it would replace is backed up first
+  build    build the standalone binary for this OS into bin/ (needs Python)
+
+Runs as `python dotfiles.py <command>` or, without Python installed, as
+bin/dotfiles-windows-x64.exe / bin/dotfiles-linux-x64 <command>.
+"""
+
+import argparse
+import datetime
+import difflib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+
+# ─── Locations ──────────────────────────────────────────────────────────────
+
+def repo_root() -> Path:
+    # The binaries live in <repo>/bin; the script lives in <repo>
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent.parent
+    return Path(__file__).resolve().parent
+
+
+def os_key() -> str:
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    if sys.platform == "darwin":
+        return "macos"
+    return sys.platform
+
+
+def windows_documents() -> Path:
+    """The Documents folder as Windows reports it (follows OneDrive redirection)."""
+    import ctypes
+    import uuid
+
+    folder_id = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")  # FOLDERID_Documents
+    guid = (ctypes.c_byte * 16).from_buffer_copy(folder_id.bytes_le)
+    buf = ctypes.c_void_p()
+    hr = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(buf))
+    try:
+        if hr == 0 and buf.value:
+            return Path(ctypes.wstring_at(buf.value))
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(buf)
+    return Path.home() / "Documents"
+
+
+def placeholders() -> dict[str, str]:
+    """Values for the {NAME} placeholders in manifest.toml, for this machine.
+
+    Any of them can be overridden with an environment variable DOTFILES_<NAME>,
+    e.g. DOTFILES_HOME, to install into a test folder.
+    """
+    home = Path.home()
+    values = {
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME") or str(home / ".config"),
+    }
+    if os_key() == "windows":
+        values["APPDATA"] = os.environ.get("APPDATA", str(home / "AppData" / "Roaming"))
+        values["LOCALAPPDATA"] = os.environ.get("LOCALAPPDATA", str(home / "AppData" / "Local"))
+        values["DOCUMENTS"] = str(windows_documents())
+    for name in list(values):
+        override = os.environ.get("DOTFILES_" + name)
+        if override:
+            values[name] = override
+    # An overridden HOME also moves the locations derived from it
+    if os.environ.get("DOTFILES_HOME"):
+        new_home = Path(values["HOME"])
+        for name, sub in (("XDG_CONFIG_HOME", ".config"), ("APPDATA", "AppData/Roaming"),
+                          ("LOCALAPPDATA", "AppData/Local"), ("DOCUMENTS", "Documents")):
+            if name in values and not os.environ.get("DOTFILES_" + name):
+                values[name] = str(new_home / sub)
+    return values
+
+
+# ─── Manifest ───────────────────────────────────────────────────────────────
+
+class Entry:
+    def __init__(self, repo_path: Path, real_path: Path, label: str):
+        self.repo = repo_path
+        self.real = real_path
+        self.label = label  # path inside the repo, for display
+
+
+def load_manifest(root: Path):
+    """Returns (files, clones) that apply to this OS, with paths resolved."""
+    with open(root / "manifest.toml", "rb") as f:
+        manifest = tomllib.load(f)
+    key, values = os_key(), placeholders()
+
+    def resolve(template: str, what: str) -> Path:
+        try:
+            return Path(os.path.expanduser(template.format(**values)))
+        except KeyError as e:
+            sys.exit(f"manifest.toml: {what} uses unknown placeholder {e} on {key}")
+
+    files = [
+        Entry(root / item["repo"], resolve(item[key], item["repo"]), item["repo"])
+        for item in manifest.get("file", []) if key in item
+    ]
+    clones = [
+        (item["url"], resolve(item[key], item["url"]))
+        for item in manifest.get("clone", []) if key in item
+    ]
+    return files, clones
+
+
+# ─── Helpers ────────────────────────────────────────────────────────────────
+
+def same_content(a: Path, b: Path) -> bool:
+    """Equal bytes, ignoring CRLF vs LF line endings."""
+    return a.read_bytes().replace(b"\r\n", b"\n") == b.read_bytes().replace(b"\r\n", b"\n")
+
+
+def state(entry: Entry) -> str:
+    if not entry.real.exists() and not entry.repo.exists():
+        return "missing"
+    if not entry.real.exists():
+        return "not installed"
+    if not entry.repo.exists():
+        return "not saved"
+    return "ok" if same_content(entry.repo, entry.real) else "differs"
+
+
+def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    if not shutil.which("git"):
+        sys.exit("git is not installed or not on PATH")
+    return subprocess.run(["git", "-C", str(root), *args], check=check)
+
+
+def timestamp() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+
+
+# ─── Commands ───────────────────────────────────────────────────────────────
+
+def cmd_status(root: Path, args) -> int:
+    files, clones = load_manifest(root)
+    width = max((len(e.label) for e in files), default=0)
+    for e in files:
+        print(f"  {state(e):<14} {e.label:<{width}}  {e.real}")
+    for url, dest in clones:
+        print(f"  {'ok' if dest.exists() else 'not cloned':<14} {url}  {dest}")
+    print("\nok: same in both | differs: run `diff` to see changes, `save` to keep the real file"
+          "\nnot saved: run `save` | not installed: run `install`")
+    return 0
+
+
+def cmd_diff(root: Path, args) -> int:
+    files, _ = load_manifest(root)
+    for e in files:
+        if state(e) != "differs":
+            continue
+        old = e.repo.read_text(encoding="utf-8", errors="replace").splitlines()
+        new = e.real.read_text(encoding="utf-8", errors="replace").splitlines()
+        sys.stdout.writelines(line + "\n" for line in difflib.unified_diff(
+            old, new, f"repo/{e.label}", str(e.real), lineterm=""))
+    return 0
+
+
+def cmd_save(root: Path, args) -> int:
+    files, _ = load_manifest(root)
+    for e in files:
+        s = state(e)
+        if s in ("differs", "not saved"):
+            e.repo.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(e.real, e.repo)
+            print(f"  saved    {e.label}")
+        elif s in ("not installed", "missing"):
+            print(f"  skipped  {e.label} (no file at {e.real})")
+
+    saved = [e.label for e in files if e.repo.exists()]
+    if args.no_commit or not saved:
+        return 0
+    git(root, "add", "--", *saved)
+    if git(root, "diff", "--cached", "--quiet", check=False).returncode == 0:
+        print("Nothing to commit: the repo already matches.")
+        return 0
+    message = args.message or f"Save dotfiles {datetime.date.today().isoformat()}"
+    git(root, "commit", "-q", "-m", message)
+    git(root, "log", "-1", "--stat", "--format=Committed %h: %s")
+    return 0
+
+
+def cmd_install(root: Path, args) -> int:
+    files, clones = load_manifest(root)
+    stamp = timestamp()
+    dry = "(dry run) " if args.dry_run else ""
+    for e in files:
+        s = state(e)
+        if s in ("ok",):
+            continue
+        if s in ("not saved", "missing"):
+            print(f"  skipped   {e.label} (not in the repo)")
+            continue
+        if e.real.exists():
+            backup = e.real.with_name(f"{e.real.name}.bak-{stamp}")
+            print(f"  {dry}backup    {e.real} -> {backup.name}")
+            if not args.dry_run:
+                shutil.copy2(e.real, backup)
+        print(f"  {dry}install   {e.label} -> {e.real}")
+        if not args.dry_run:
+            e.real.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(e.repo, e.real)
+    for url, dest in clones:
+        if dest.exists():
+            continue
+        print(f"  {dry}clone     {url} -> {dest}")
+        if not args.dry_run:
+            if not shutil.which("git"):
+                print("            skipped: git is not installed")
+                continue
+            subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
+    print(f"{dry}Done. Everything else was already up to date.")
+    return 0
+
+
+def cmd_build(root: Path, args) -> int:
+    if getattr(sys, "frozen", False):
+        sys.exit("build runs from the script: python dotfiles.py build")
+    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower(), platform.machine().lower())
+    name = f"dotfiles-{os_key()}-{arch}"
+
+    # Build files go in a cache folder outside the repo
+    if os_key() == "windows":
+        cache = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "dotfiles-build"
+        venv_python = cache / "venv" / "Scripts" / "python.exe"
+    else:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "dotfiles-build"
+        venv_python = cache / "venv" / "bin" / "python"
+
+    # Use the PyInstaller installed for this Python; otherwise set one up in the cache
+    has_pyinstaller = subprocess.run(
+        [sys.executable, "-c", "import PyInstaller"], capture_output=True).returncode == 0
+    if has_pyinstaller:
+        build_python = Path(sys.executable)
+    else:
+        build_python = venv_python
+        if not venv_python.exists():
+            print(f"PyInstaller not found; setting it up in {cache} ...")
+            subprocess.run([sys.executable, "-m", "venv", str(cache / "venv")], check=True)
+            subprocess.run([str(venv_python), "-m", "pip", "install", "-q", "pyinstaller"],
+                           check=True)
+
+    subprocess.run([
+        str(build_python), "-m", "PyInstaller", "--onefile", "--noconfirm", "--log-level", "WARN",
+        "--name", name,
+        "--distpath", str(root / "bin"),
+        "--workpath", str(cache / "work"),
+        "--specpath", str(cache),
+        str(root / "dotfiles.py"),
+    ], check=True)
+    print(f"Built bin/{name}{'.exe' if os_key() == 'windows' else ''}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="dotfiles", description=__doc__.split("\n\n")[0],
+        epilog="Run with no command to see status.")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("status", help="show which files differ")
+    sub.add_parser("diff", help="show differences line by line (repo -> real file)")
+    p = sub.add_parser("save", help="copy real files into the repo and commit")
+    p.add_argument("-m", "--message", help="commit message")
+    p.add_argument("--no-commit", action="store_true", help="copy and stop; don't commit")
+    p = sub.add_parser("install", help="copy repo files to their real locations")
+    p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen")
+    sub.add_parser("build", help="build the standalone binary for this OS into bin/")
+    args = parser.parse_args()
+
+    commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
+                "install": cmd_install, "build": cmd_build}
+    return commands[args.command or "status"](repo_root(), args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

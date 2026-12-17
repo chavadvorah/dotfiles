@@ -1,0 +1,3 @@
+# Store text with LF line endings; the binaries are never converted
+* text=auto
+bin/** binary

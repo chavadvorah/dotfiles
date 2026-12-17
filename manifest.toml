@@ -1,0 +1,79 @@
+# Files kept in this repo, and where each one really lives.
+#
+#   repo     path inside this repo
+#   windows  real location on Windows   (leave out = not used on Windows)
+#   linux    real location on Linux     (leave out = not used on Linux)
+#
+# Placeholders, resolved on each machine:
+#   {HOME}             your home folder
+#   {XDG_CONFIG_HOME}  ~/.config unless set otherwise
+#   {APPDATA}          Windows: AppData\Roaming
+#   {LOCALAPPDATA}     Windows: AppData\Local
+#   {DOCUMENTS}        Windows: Documents (follows OneDrive redirection)
+#
+# To track a new file: add an entry here, then run `save`.
+
+# ─── PowerShell ─────────────────────────────────────────────────────────────
+[[file]]
+repo    = "pwsh/Microsoft.PowerShell_profile.ps1"
+windows = "{DOCUMENTS}/PowerShell/Microsoft.PowerShell_profile.ps1"
+linux   = "{XDG_CONFIG_HOME}/powershell/Microsoft.PowerShell_profile.ps1"
+
+[[file]]
+repo    = "pwsh/powershell.config.json"       # execution policy (Windows only)
+windows = "{DOCUMENTS}/PowerShell/powershell.config.json"
+
+[[file]]
+repo    = "oh-my-posh/moonlight_custom-catppuccin.omp.json"   # prompt theme the profile loads
+windows = "{HOME}/.config/oh-my-posh/moonlight_custom-catppuccin.omp.json"
+linux   = "{XDG_CONFIG_HOME}/oh-my-posh/moonlight_custom-catppuccin.omp.json"
+
+# ─── Neovim ─────────────────────────────────────────────────────────────────
+[[file]]
+repo    = "nvim/init.lua"
+windows = "{LOCALAPPDATA}/nvim/init.lua"
+linux   = "{XDG_CONFIG_HOME}/nvim/init.lua"
+
+[[file]]
+repo    = "nvim/lazy-lock.json"                # pinned plugin versions
+windows = "{LOCALAPPDATA}/nvim/lazy-lock.json"
+linux   = "{XDG_CONFIG_HOME}/nvim/lazy-lock.json"
+
+# ─── vifm ───────────────────────────────────────────────────────────────────
+[[file]]
+repo    = "vifm/vifmrc"
+windows = "{APPDATA}/Vifm/vifmrc"
+linux   = "{XDG_CONFIG_HOME}/vifm/vifmrc"
+
+# Color schemes (vifmrc uses 'nord'): cloned on install, not stored here
+[[clone]]
+url     = "https://github.com/vifm/vifm-colors"
+windows = "{APPDATA}/Vifm/colors"
+linux   = "{XDG_CONFIG_HOME}/vifm/colors"
+
+# ─── Claude Code ────────────────────────────────────────────────────────────
+[[file]]
+repo    = "claude/CLAUDE.md"
+windows = "{HOME}/.claude/CLAUDE.md"
+linux   = "{HOME}/.claude/CLAUDE.md"
+
+[[file]]
+repo    = "claude/settings.json"
+windows = "{HOME}/.claude/settings.json"
+linux   = "{HOME}/.claude/settings.json"
+
+# ─── Windows Terminal ───────────────────────────────────────────────────────
+[[file]]
+repo    = "windows-terminal/settings.json"
+windows = "{LOCALAPPDATA}/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+
+# ─── Git ────────────────────────────────────────────────────────────────────
+[[file]]
+repo    = "git/.gitconfig"
+windows = "{HOME}/.gitconfig"
+linux   = "{HOME}/.gitconfig"
+
+[[file]]
+repo    = "git/ignore"                         # global gitignore
+windows = "{HOME}/.config/git/ignore"
+linux   = "{XDG_CONFIG_HOME}/git/ignore"
