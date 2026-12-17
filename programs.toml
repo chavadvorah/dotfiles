@@ -1,0 +1,447 @@
+# Programs offered by `dotfiles setup`, grouped as they appear in the checklist.
+#
+# Each program can have, per OS ([program.windows] / [program.linux]):
+#   release  newest official binary. GitHub: repo + asset (regex on the file
+#            name); the newest release that has a matching file is used.
+#            Other sources: source = "go" | "node" | "dotnet" | "rustup" | "claude"
+#   build    compile the newest release tag from git:
+#            needs  = toolchain ids from the "Build tools" group
+#            steps  = commands run in the source folder ({dest} = install folder,
+#                     {exe} = ".exe" on Windows, "" on Linux)
+#            in_place = true to build inside the install folder itself
+#            recursive = true to clone submodules
+#            branch = build this branch instead of the newest release tag
+#            self_install = true when the steps install it themselves
+#   tag      regex for which release tags count (prereleases included)
+#   detect   how to tell it's installed when there's no command on PATH:
+#            "file:<path>", "vswhere" (VS Build Tools), "appx:<package>"
+#   pkg      package manager ids: winget, choco (Windows, admin), pacman, apt
+#   replaces winget / choco ids of an older install to remove once the new one
+#            works (otherwise the old one would stay first on PATH)
+#
+# command = executable that shows the program is installed (`command --version`
+# gives its version unless version_args says otherwise). Release and build
+# installs go to %LOCALAPPDATA%\Programs\dotfiles\<id> (Windows, added to your
+# PATH) or ~/.local/opt/dotfiles/<id> (Linux, linked into ~/.local/bin).
+# `bin` (optional) is the folder inside the install holding the executables;
+# by default it's wherever `command` is found.
+
+# ─── Build tools ────────────────────────────────────────────────────────────
+
+[[program]]
+id = "msvc"
+name = "VS Build Tools (C++)"
+group = "Build tools"
+command = "cl"
+detect = "vswhere"
+[program.windows]
+pkg = { winget = "Microsoft.VisualStudio.BuildTools", winget_override = "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" }
+
+[[program]]
+id = "cc"
+name = "C/C++ compiler"
+group = "Build tools"
+command = "cc"
+[program.linux]
+pkg = { pacman = "base-devel", apt = "build-essential" }
+
+[[program]]
+id = "cmake"
+name = "CMake"
+group = "Build tools"
+command = "cmake"
+repo = "Kitware/CMake"
+[program.windows]
+release = { asset = 'cmake-.*-windows-x86_64\.zip$' }
+[program.linux]
+release = { asset = 'cmake-.*-linux-x86_64\.tar\.gz$' }
+pkg = { pacman = "cmake", apt = "cmake" }
+
+[[program]]
+id = "ninja"
+name = "Ninja"
+group = "Build tools"
+command = "ninja"
+repo = "ninja-build/ninja"
+[program.windows]
+release = { asset = 'ninja-win\.zip$' }
+[program.linux]
+release = { asset = 'ninja-linux\.zip$' }
+pkg = { pacman = "ninja", apt = "ninja-build" }
+
+[[program]]
+id = "rust"
+name = "Rust (rustup)"
+group = "Build tools"
+command = "cargo"
+[program.windows]
+release = { source = "rustup" }
+[program.linux]
+release = { source = "rustup" }
+
+[[program]]
+id = "go"
+name = "Go"
+group = "Build tools"
+command = "go"
+version_args = ["version"]
+[program.windows]
+release = { source = "go" }
+replaces = { choco = "golang" }
+[program.linux]
+release = { source = "go" }
+pkg = { pacman = "go", apt = "golang" }
+
+[[program]]
+id = "node"
+name = "Node.js LTS"
+group = "Build tools"
+command = "node"
+[program.windows]
+release = { source = "node" }
+[program.linux]
+release = { source = "node" }
+pkg = { pacman = "nodejs-lts-jod", apt = "nodejs" }
+
+[[program]]
+id = "dotnet"
+name = ".NET SDK"
+group = "Build tools"
+command = "dotnet"
+[program.windows]
+release = { source = "dotnet" }
+[program.linux]
+release = { source = "dotnet" }
+
+# ─── Editor, shell and terminal ─────────────────────────────────────────────
+
+[[program]]
+id = "git"
+name = "Git"
+group = "Editor, shell and terminal"
+command = "git"
+repo = "git-for-windows/git"
+[program.windows]
+release = { asset = 'PortableGit-.*-64-bit\.7z\.exe$', bin = "cmd" }
+replaces = { winget = "Git.Git" }
+[program.linux]
+pkg = { pacman = "git", apt = "git" }
+
+[[program]]
+id = "neovim"
+name = "Neovim"
+group = "Editor, shell and terminal"
+command = "nvim"
+repo = "neovim/neovim"
+[program.windows]
+release = { asset = 'nvim-win64\.zip$' }
+build = { needs = ["msvc", "cmake", "ninja"], steps = [
+    "cmake -S cmake.deps -B .deps -G Ninja -D CMAKE_BUILD_TYPE=Release",
+    "cmake --build .deps",
+    "cmake -B build -G Ninja -D CMAKE_BUILD_TYPE=Release",
+    "cmake --build build",
+    "cmake --install build --prefix {dest}",
+] }
+replaces = { winget = "Neovim.Neovim" }
+[program.linux]
+release = { asset = 'nvim-linux-x86_64\.tar\.gz$' }
+build = { needs = ["cc", "cmake", "ninja"], steps = [
+    "make CMAKE_BUILD_TYPE=Release CMAKE_INSTALL_PREFIX={dest}",
+    "make install",
+] }
+pkg = { pacman = "neovim", apt = "neovim" }
+
+[[program]]
+id = "pwsh"
+name = "PowerShell 7"
+group = "Editor, shell and terminal"
+command = "pwsh"
+repo = "PowerShell/PowerShell"
+[program.windows]
+release = { asset = 'PowerShell-[\d.]+-win-x64\.zip$' }
+replaces = { winget = "Microsoft.PowerShell" }
+[program.linux]
+release = { asset = 'powershell-[\d.]+-linux-x64\.tar\.gz$' }
+
+[[program]]
+id = "oh-my-posh"
+name = "oh-my-posh"
+group = "Editor, shell and terminal"
+command = "oh-my-posh"
+repo = "JanDeDobbeleer/oh-my-posh"
+[program.windows]
+release = { asset = 'posh-windows-amd64\.exe$' }
+build = { needs = ["go"], steps = ["cd src && go build -o {dest}/oh-my-posh{exe} ."] }
+replaces = { winget = "JanDeDobbeleer.OhMyPosh" }
+[program.linux]
+release = { asset = 'posh-linux-amd64$' }
+build = { needs = ["go"], steps = ["cd src && go build -o {dest}/oh-my-posh{exe} ."] }
+
+[[program]]
+id = "terminal"
+name = "Windows Terminal"
+group = "Editor, shell and terminal"
+command = "wt"
+detect = "appx:Microsoft.WindowsTerminal"
+repo = "microsoft/terminal"
+[program.windows]
+release = { asset = 'Microsoft\.WindowsTerminal_[\d.]+_8wekyb3d8bbwe\.msixbundle$' }
+
+[[program]]
+id = "vifm"
+name = "vifm"
+group = "Editor, shell and terminal"
+command = "vifm"
+repo = "vifm/vifm"
+[program.windows]
+release = { asset = 'vifm-w64-se-.*-binary\.zip$' }
+replaces = { choco = "vifm" }
+[program.linux]
+release = { asset = 'vifm-v.*-x86_64\.AppImage$' }
+pkg = { pacman = "vifm", apt = "vifm" }
+
+# ─── Code tools (LSPs, formatters, search) ──────────────────────────────────
+
+[[program]]
+id = "llvm"
+name = "LLVM (clangd, clang-format)"
+group = "Code tools"
+command = "clangd"
+repo = "llvm/llvm-project"
+[program.windows]
+release = { asset = 'clang\+llvm-.*-x86_64-pc-windows-msvc\.tar\.xz$' }
+replaces = { winget = "LLVM.LLVM" }
+[program.linux]
+release = { asset = 'LLVM-.*-Linux-X64\.tar\.xz$' }
+pkg = { pacman = "clang", apt = "clangd" }
+
+[[program]]
+id = "lua-ls"
+name = "lua-language-server"
+group = "Code tools"
+command = "lua-language-server"
+repo = "LuaLS/lua-language-server"
+[program.windows]
+release = { asset = 'lua-language-server-.*-win32-x64\.zip$' }
+build = { needs = ["msvc"], in_place = true, recursive = true, steps = ["make.bat"] }
+replaces = { winget = "LuaLS.lua-language-server" }
+[program.linux]
+release = { asset = 'lua-language-server-.*-linux-x64\.tar\.gz$' }
+build = { needs = ["cc"], in_place = true, recursive = true, steps = ["./make.sh"] }
+pkg = { pacman = "lua-language-server" }
+
+[[program]]
+id = "ripgrep"
+name = "ripgrep"
+group = "Code tools"
+command = "rg"
+repo = "BurntSushi/ripgrep"
+[program.windows]
+release = { asset = 'ripgrep-.*-x86_64-pc-windows-msvc\.zip$' }
+build = { needs = ["rust", "msvc"], steps = ["cargo install --path . --root {dest} --locked"] }
+replaces = { choco = "ripgrep" }
+[program.linux]
+release = { asset = 'ripgrep-.*-x86_64-unknown-linux-musl\.tar\.gz$' }
+build = { needs = ["rust", "cc"], steps = ["cargo install --path . --root {dest} --locked"] }
+pkg = { pacman = "ripgrep", apt = "ripgrep" }
+
+[[program]]
+id = "fzf"
+name = "fzf"
+group = "Code tools"
+command = "fzf"
+repo = "junegunn/fzf"
+[program.windows]
+release = { asset = 'fzf-.*-windows_amd64\.zip$' }
+build = { needs = ["go"], steps = ["go build -o {dest}/fzf{exe} ."] }
+replaces = { choco = "fzf" }
+[program.linux]
+release = { asset = 'fzf-.*-linux_amd64\.tar\.gz$' }
+build = { needs = ["go"], steps = ["go build -o {dest}/fzf{exe} ."] }
+pkg = { pacman = "fzf", apt = "fzf" }
+
+[[program]]
+id = "ctags"
+name = "universal-ctags"
+group = "Code tools"
+command = "ctags"
+repo = "universal-ctags/ctags-win32"
+tag = '^p[\d.]+$'   # official point builds; the dated tags are dailies
+[program.windows]
+release = { asset = 'ctags-p[\d.]+-x64\.zip$' }
+replaces = { choco = "universal-ctags" }
+[program.linux]
+pkg = { pacman = "ctags", apt = "universal-ctags" }
+
+[[program]]
+id = "tidy"
+name = "tidy (XML formatter)"
+group = "Code tools"
+command = "tidy"
+repo = "htacg/tidy-html5"
+[program.windows]
+release = { asset = 'tidy-.*-win64\.zip$' }
+build = { needs = ["msvc", "cmake", "ninja"], steps = [
+    "cmake -S . -B build -G Ninja -D CMAKE_BUILD_TYPE=Release -D CMAKE_INSTALL_PREFIX={dest}",
+    "cmake --build build",
+    "cmake --install build",
+] }
+replaces = { choco = "html-tidy" }
+[program.linux]
+pkg = { pacman = "tidy", apt = "tidy" }
+
+[[program]]
+id = "gh"
+name = "GitHub CLI"
+group = "Code tools"
+command = "gh"
+repo = "cli/cli"
+[program.windows]
+release = { asset = 'gh_.*_windows_amd64\.zip$' }
+build = { needs = ["go"], steps = ["go build -o {dest}/gh{exe} ./cmd/gh"] }
+[program.linux]
+release = { asset = 'gh_.*_linux_amd64\.tar\.gz$' }
+build = { needs = ["go"], steps = ["go build -o {dest}/gh{exe} ./cmd/gh"] }
+pkg = { pacman = "github-cli", apt = "gh" }
+
+# ─── Unix tools (Windows) ───────────────────────────────────────────────────
+
+[[program]]
+id = "coreutils"
+name = "coreutils (ls, cat, cp, ...)"
+group = "Unix tools"
+command = "coreutils"
+repo = "uutils/coreutils"
+post = "coreutils-links"
+[program.windows]
+release = { asset = 'coreutils-.*-x86_64-pc-windows-msvc\.zip$' }
+build = { needs = ["rust", "msvc"], steps = ["cargo install --path . --root {dest} --locked --features windows"] }
+
+[[program]]
+id = "sed"
+name = "sed"
+group = "Unix tools"
+command = "sed"
+repo = "mbuilov/sed-windows"
+[program.windows]
+release = { asset = 'sed-[\d.]+-x64\.exe$' }
+replaces = { choco = "sed" }
+[program.linux]
+pkg = { pacman = "sed", apt = "sed" }
+
+[[program]]
+id = "less"
+name = "less"
+group = "Unix tools"
+command = "less"
+repo = "jftuga/less-Windows"
+[program.windows]
+release = { asset = 'less-x64\.zip$' }
+replaces = { choco = "less" }
+[program.linux]
+pkg = { pacman = "less", apt = "less" }
+
+[[program]]
+id = "make"
+name = "make"
+group = "Unix tools"
+command = "make"
+[program.windows]
+pkg = { winget = "ezwinports.make" }
+[program.linux]
+pkg = { pacman = "make", apt = "make" }
+
+[[program]]
+id = "grep"
+name = "grep"
+group = "Unix tools"
+command = "grep"
+[program.windows]
+pkg = { choco = "grep" }
+[program.linux]
+pkg = { pacman = "grep", apt = "grep" }
+
+[[program]]
+id = "gawk"
+name = "gawk"
+group = "Unix tools"
+command = "gawk"
+[program.windows]
+pkg = { choco = "gawk" }
+[program.linux]
+pkg = { pacman = "gawk", apt = "gawk" }
+
+# ─── Shell tools (Linux) ────────────────────────────────────────────────────
+
+[[program]]
+id = "blesh"
+name = "ble.sh (autosuggestions)"
+group = "Shell tools"
+command = "ble.sh"
+detect = "file:~/.local/share/blesh/ble.sh"
+repo = "akinomyoga/ble.sh"
+[program.linux.build]
+# master, not the latest tag: ble.sh's last stable tag (0.3.4) is from 2023
+needs = ["cc"]
+branch = "master"
+recursive = true
+self_install = true
+steps = ["make install PREFIX=$HOME/.local"]
+
+[[program]]
+id = "bash-completion"
+name = "bash-completion"
+group = "Shell tools"
+command = "bash-completion"
+detect = "file:/usr/share/bash-completion/bash_completion"
+[program.linux]
+pkg = { pacman = "bash-completion", apt = "bash-completion" }
+
+[[program]]
+id = "tree"
+name = "tree (vifm folder preview)"
+group = "Shell tools"
+command = "tree"
+[program.linux]
+pkg = { pacman = "tree", apt = "tree" }
+
+[[program]]
+id = "w3m"
+name = "w3m (vifm previews)"
+group = "Shell tools"
+command = "w3m"
+version_args = ["-version"]
+[program.linux]
+pkg = { pacman = "w3m", apt = "w3m" }
+
+[[program]]
+id = "pandoc"
+name = "pandoc (vifm previews)"
+group = "Shell tools"
+command = "pandoc"
+repo = "jgm/pandoc"
+[program.linux]
+release = { asset = 'pandoc-[\d.]+-linux-amd64\.tar\.gz$' }
+pkg = { pacman = "pandoc-cli", apt = "pandoc" }
+
+# ─── Claude Code ────────────────────────────────────────────────────────────
+
+[[program]]
+id = "claude"
+name = "Claude Code"
+group = "Accounts and Claude Code"
+command = "claude"
+[program.windows]
+release = { source = "claude" }
+[program.linux]
+release = { source = "claude" }
+
+# Plugin marketplaces that aren't built in, by name (for the plugins that
+# ~/.claude/settings.json enables)
+[claude.marketplaces]
+thedotmack = "thedotmack/claude-mem"
+
+# Nerd Font used by Windows Terminal and the prompt theme
+[font]
+name = "Noto"                        # oh-my-posh font install <name>
+files = "NotoSansMNerdFontMono*"     # how to tell it's installed

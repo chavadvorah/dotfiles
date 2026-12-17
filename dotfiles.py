@@ -8,7 +8,11 @@ edit them as usual, then run `save` to copy them into this repo and commit.
   diff     show the differences line by line
   save     copy the real files into this repo and commit them
   install  copy this repo's files to their real locations (new machine);
-           anything it would replace is backed up first
+           anything it would replace is backed up first; then runs setup
+  setup    checklist: install or update programs (release or build from
+           git), toolchains, fonts, accounts (git, SSH, GitHub, Claude)
+           and Windows settings
+  git-identity  set the git name and email for this machine
   build    build the standalone binary for this OS into bin/ (needs Python)
 
 Runs as `python dotfiles.py <command>` or, without Python installed, as
@@ -95,10 +99,11 @@ def placeholders() -> dict[str, str]:
 # ─── Manifest ───────────────────────────────────────────────────────────────
 
 class Entry:
-    def __init__(self, repo_path: Path, real_path: Path, label: str):
+    def __init__(self, repo_path: Path, real_path: Path, label: str, executable: bool = False):
         self.repo = repo_path
         self.real = real_path
         self.label = label  # path inside the repo, for display
+        self.executable = executable  # chmod +x when installed (Linux)
 
 
 def load_manifest(root: Path):
@@ -114,7 +119,8 @@ def load_manifest(root: Path):
             sys.exit(f"manifest.toml: {what} uses unknown placeholder {e} on {key}")
 
     files = [
-        Entry(root / item["repo"], resolve(item[key], item["repo"]), item["repo"])
+        Entry(root / item["repo"], resolve(item[key], item["repo"]), item["repo"],
+              item.get("executable", False))
         for item in manifest.get("file", []) if key in item
     ]
     clones = [
@@ -151,6 +157,101 @@ def timestamp() -> str:
     return datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
 
 
+def copy_into_repo(real: Path, repo: Path) -> None:
+    """Copies a real file into the repo, storing text with LF line endings
+    (as git does), so git doesn't warn about CRLF on every save."""
+    data = real.read_bytes()
+    if b"\0" not in data:  # text, not binary
+        data = data.replace(b"\r\n", b"\n")
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    repo.write_bytes(data)
+
+
+def git_identity_file() -> Path:
+    # Git reads this file along with ~/.gitconfig on Windows and Linux alike
+    return Path(placeholders()["XDG_CONFIG_HOME"]) / "git" / "config"
+
+
+def github_noreply_email() -> str:
+    """GitHub's private commit address for the account gh is signed in to, or ''."""
+    if not shutil.which("gh"):
+        return ""
+    out = subprocess.run(
+        ["gh", "api", "user", "--jq", '(.id|tostring) + "+" + .login + "@users.noreply.github.com"'],
+        capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def keep_identity_from(gitconfig: Path, dry_run: bool) -> None:
+    """Before install replaces ~/.gitconfig, moves the name and email it holds
+    into this machine's identity file (unless that already has them)."""
+    if not gitconfig.exists() or not shutil.which("git"):
+        return
+    path = git_identity_file()
+
+    def get(where: Path, key: str) -> str:
+        if not where.exists():
+            return ""
+        return subprocess.run(["git", "config", "--file", str(where), "--get", key],
+                              capture_output=True, text=True).stdout.strip()
+
+    for key in ("user.name", "user.email"):
+        old = get(gitconfig, key)
+        if old and not get(path, key):
+            print(f"  {'(dry run) ' if dry_run else ''}keep      {key} = {old} -> {path}")
+            if not dry_run:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["git", "config", "--file", str(path), key, old], check=True)
+
+
+def setup_git_identity(dry_run: bool) -> None:
+    """Asks for the git name and email and stores them in this machine's
+    ~/.config/git/config, which isn't tracked, so the repo holds no identity."""
+    path = git_identity_file()
+    if dry_run:
+        print(f"  (dry run) ask       git name and email -> {path}")
+        return
+    if not shutil.which("git"):
+        print("  skipped   git name and email (git is not installed)")
+        return
+
+    def current(key: str) -> str:
+        # This machine's identity file, then ~/.gitconfig, then system-wide
+        # (git config --global skips the identity file, so it's read directly)
+        for where in (["--file", str(path)], ["--global"], ["--system"]):
+            if where[0] == "--file" and not path.exists():
+                continue
+            out = subprocess.run(["git", "config", *where, "--get", key],
+                                 capture_output=True, text=True).stdout.strip()
+            if out:
+                return out
+        return ""
+
+    print(f"Git name and email for commits on this machine (saved in {path}).")
+    print("Press Enter to keep the value in [brackets].")
+    for key, label in (("user.name", "Name"), ("user.email", "Email")):
+        cur = current(key)
+        if key == "user.email":
+            # Prefer GitHub's private address: links commits to the account
+            # without putting the real email in public history
+            noreply = github_noreply_email()
+            if noreply and cur != noreply:
+                print(f"  Suggesting your GitHub noreply address"
+                      f"{f' (currently {cur})' if cur else ''}.")
+                cur = noreply
+        try:
+            answer = input(f"  {label} [{cur}]: " if cur else f"  {label}: ").strip()
+        except EOFError:  # not run from a terminal: keep what's there
+            print()
+            answer = ""
+        value = answer or cur
+        if not value:
+            print(f"  skipped   {label.lower()} (left unset)")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "config", "--file", str(path), key, value], check=True)
+
+
 # ─── Commands ───────────────────────────────────────────────────────────────
 
 def cmd_status(root: Path, args) -> int:
@@ -182,8 +283,7 @@ def cmd_save(root: Path, args) -> int:
     for e in files:
         s = state(e)
         if s in ("differs", "not saved"):
-            e.repo.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(e.real, e.repo)
+            copy_into_repo(e.real, e.repo)
             print(f"  saved    {e.label}")
         elif s in ("not installed", "missing"):
             print(f"  skipped  {e.label} (no file at {e.real})")
@@ -212,6 +312,8 @@ def cmd_install(root: Path, args) -> int:
         if s in ("not saved", "missing"):
             print(f"  skipped   {e.label} (not in the repo)")
             continue
+        if e.label == "git/.gitconfig":
+            keep_identity_from(e.real, args.dry_run)
         if e.real.exists():
             backup = e.real.with_name(f"{e.real.name}.bak-{stamp}")
             print(f"  {dry}backup    {e.real} -> {backup.name}")
@@ -221,6 +323,8 @@ def cmd_install(root: Path, args) -> int:
         if not args.dry_run:
             e.real.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(e.repo, e.real)
+            if e.executable and os_key() != "windows":
+                os.chmod(e.real, 0o755)
     for url, dest in clones:
         if dest.exists():
             continue
@@ -230,7 +334,25 @@ def cmd_install(root: Path, args) -> int:
                 print("            skipped: git is not installed")
                 continue
             subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
-    print(f"{dry}Done. Everything else was already up to date.")
+    print(f"{dry}Config files done. Everything else was already up to date.")
+    if args.dry_run or args.no_setup:
+        return 0
+    print("\nNext: programs and accounts.")
+    args.yes, args.list = False, False
+    return cmd_setup(root, args)
+
+
+def cmd_setup(root: Path, args) -> int:
+    from dotfiles_setup import Context, run_setup
+    with open(root / "programs.toml", "rb") as f:
+        catalog = tomllib.load(f)
+    ctx = Context(placeholders(), os_key())
+    return run_setup(ctx, catalog, git_identity_file(), setup_git_identity,
+                     assume_yes=args.yes, list_only=args.list)
+
+
+def cmd_git_identity(root: Path, args) -> int:
+    setup_git_identity(dry_run=False)
     return 0
 
 
@@ -275,6 +397,9 @@ def cmd_build(root: Path, args) -> int:
 
 
 def main() -> int:
+    # Print each line as it happens, so it stays in order with git's output
+    # (and don't crash on ✓ or → when output goes to a pipe on Windows)
+    sys.stdout.reconfigure(line_buffering=True, errors="replace")
     parser = argparse.ArgumentParser(
         prog="dotfiles", description=__doc__.split("\n\n")[0],
         epilog="Run with no command to see status.")
@@ -286,11 +411,18 @@ def main() -> int:
     p.add_argument("--no-commit", action="store_true", help="copy and stop; don't commit")
     p = sub.add_parser("install", help="copy repo files to their real locations")
     p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen")
+    p.add_argument("--no-setup", action="store_true",
+                   help="only copy config files; skip the programs/accounts checklist")
+    p = sub.add_parser("setup", help="checklist to install programs, toolchains and accounts")
+    p.add_argument("-y", "--yes", action="store_true", help="run the checked items without the checklist")
+    p.add_argument("--list", action="store_true", help="only show what's installed and what's missing")
+    sub.add_parser("git-identity", help="set the git name and email for this machine")
     sub.add_parser("build", help="build the standalone binary for this OS into bin/")
     args = parser.parse_args()
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
-                "install": cmd_install, "build": cmd_build}
+                "install": cmd_install, "setup": cmd_setup,
+                "git-identity": cmd_git_identity, "build": cmd_build}
     return commands[args.command or "status"](repo_root(), args)
 
 

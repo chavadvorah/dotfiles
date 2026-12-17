@@ -1,0 +1,32 @@
+{
+  "enabledPlugins": {
+    "claude-mem@thedotmack": true,
+    "lua-lsp@claude-plugins-official": true,
+    "greptile@claude-plugins-official": true
+  },
+  "alwaysThinkingEnabled": true,
+  "showThinkingSummaries": true,
+  "viewMode": "verbose",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    }
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$HOME/.claude/hooks/inline_command_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "tui": "fullscreen",
+  "theme": "dark-daltonized",
+  "editorMode": "vim"
+}

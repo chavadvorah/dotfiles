@@ -3,6 +3,7 @@
 #   repo     path inside this repo
 #   windows  real location on Windows   (leave out = not used on Windows)
 #   linux    real location on Linux     (leave out = not used on Linux)
+#   executable = true   install with execute permission (Linux scripts)
 #
 # Placeholders, resolved on each machine:
 #   {HOME}             your home folder
@@ -62,6 +63,16 @@ repo    = "claude/settings.json"
 windows = "{HOME}/.claude/settings.json"
 linux   = "{HOME}/.claude/settings.json"
 
+[[file]]
+repo    = "claude/hooks/inline_command_guard.py"  # PreToolUse hook (settings.json)
+windows = "{HOME}/.claude/hooks/inline_command_guard.py"
+linux   = "{HOME}/.claude/hooks/inline_command_guard.py"
+
+[[file]]
+repo    = "claude/hooks/test_inline_command_guard.py"  # its tests
+windows = "{HOME}/.claude/hooks/test_inline_command_guard.py"
+linux   = "{HOME}/.claude/hooks/test_inline_command_guard.py"
+
 # ─── Windows Terminal ───────────────────────────────────────────────────────
 [[file]]
 repo    = "windows-terminal/settings.json"
@@ -77,3 +88,37 @@ linux   = "{HOME}/.gitconfig"
 repo    = "git/ignore"                         # global gitignore
 windows = "{HOME}/.config/git/ignore"
 linux   = "{XDG_CONFIG_HOME}/git/ignore"
+
+# ─── Bash (Linux) ───────────────────────────────────────────────────────────
+[[file]]
+repo    = "bash/.bashrc"
+linux   = "{HOME}/.bashrc"
+
+[[file]]
+repo    = "bash/.bash_profile"
+linux   = "{HOME}/.bash_profile"
+
+[[file]]
+repo    = "bash/.inputrc"                      # readline: history search, completion
+linux   = "{HOME}/.inputrc"
+
+[[file]]
+repo    = "bash/.blerc"                        # ble.sh (autosuggestions)
+linux   = "{HOME}/.blerc"
+
+# ─── Scripts in ~/.local/bin (Linux) ────────────────────────────────────────
+# executable = true: installed with execute permission
+[[file]]
+repo       = "scripts/mkexec"                  # new executable bash script
+linux      = "{HOME}/.local/bin/mkexec"
+executable = true
+
+[[file]]
+repo       = "scripts/where"                   # prints the current folder
+linux      = "{HOME}/.local/bin/where"
+executable = true
+
+[[file]]
+repo       = "scripts/git-prompt.sh"           # git's prompt helper, sourced by .bashrc
+linux      = "{HOME}/.local/bin/git-prompt.sh"
+executable = true

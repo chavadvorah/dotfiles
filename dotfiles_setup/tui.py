@@ -1,0 +1,167 @@
+"""A small full-screen checklist for the terminal (no extra libraries).
+
+Keys: Up/Down or j/k move, Space toggles, Left/Right or h/l change the
+source (release / build / ...), a = check all, n = uncheck all,
+Enter = run, q or Esc = cancel.
+"""
+
+import os
+import shutil
+import sys
+
+# ─── Terminal input ─────────────────────────────────────────────────────────
+
+if os.name == "nt":
+    import msvcrt
+
+    def _enable_vt() -> None:
+        # Turn on ANSI escape handling in the Windows console
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+
+    class _Keys:
+        def __enter__(self):
+            _enable_vt()
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self) -> str:
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch(), "")
+            return {"\r": "enter", "\x1b": "esc", " ": "space", "\x03": "esc"}.get(ch, ch)
+else:
+    import select
+    import termios
+    import tty
+
+    class _Keys:
+        def __enter__(self):
+            self.fd = sys.stdin.fileno()
+            self.saved = termios.tcgetattr(self.fd)
+            tty.setraw(self.fd)
+            return self
+
+        def __exit__(self, *exc):
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
+            return False
+
+        def read(self) -> str:
+            ch = os.read(self.fd, 1).decode(errors="ignore")
+            if ch == "\x1b":
+                # An arrow key sends ESC [ A..D; a lone Esc sends nothing more
+                if select.select([self.fd], [], [], 0.05)[0]:
+                    seq = os.read(self.fd, 2).decode(errors="ignore")
+                    return {"[A": "up", "[B": "down", "[D": "left", "[C": "right"}.get(seq, "")
+                return "esc"
+            return {"\r": "enter", "\n": "enter", " ": "space", "\x03": "esc"}.get(ch, ch)
+
+
+# ─── Checklist ──────────────────────────────────────────────────────────────
+
+RESET, BOLD, DIM, REV = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[7m"
+GREEN, YELLOW, CYAN, RED = "\x1b[32m", "\x1b[33m", "\x1b[36m", "\x1b[31m"
+
+
+def _fit(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
+
+
+def checklist(items, title: str, on_change=None) -> bool:
+    """Shows the items (objects with .group, .label, .status, .tone, .checked,
+    .methods, .method, .locked, .note) and lets the user edit them in place.
+    on_change(items) runs after every edit (to update dependencies).
+    Returns True if the user pressed Enter, False if cancelled."""
+    rows = []  # ("group", name) or ("item", item)
+    last_group = None
+    for item in items:
+        if item.group != last_group:
+            rows.append(("group", item.group))
+            last_group = item.group
+        rows.append(("item", item))
+    selectable = [i for i, (kind, _) in enumerate(rows) if kind == "item"]
+    if not selectable:
+        return False
+    cursor, top = 0, 0
+    out = sys.stdout
+
+    def draw() -> None:
+        nonlocal top
+        width, height = shutil.get_terminal_size((100, 30))
+        body = max(height - 5, 3)
+        row_index = selectable[cursor]
+        if row_index < top:
+            top = row_index - (1 if row_index and rows[row_index - 1][0] == "group" else 0)
+        elif row_index >= top + body:
+            top = row_index - body + 1
+        lines = [f"{BOLD}{_fit(title, width)}{RESET}",
+                 f"{DIM}{_fit('Space toggle  ←/→ source  a all  n none  Enter run  q quit', width)}{RESET}"]
+        for i in range(top, min(top + body, len(rows))):
+            kind, value = rows[i]
+            if kind == "group":
+                lines.append(f"{CYAN}{BOLD}{_fit(value, width)}{RESET}")
+                continue
+            item = value
+            box = "[x]" if item.checked else "[ ]"
+            if item.locked:
+                box = f"{GREEN}[✓]{RESET}" if item.tone == "ok" else f"{DIM}[x]{RESET}"
+            source = ""
+            if len(item.methods) > 1:
+                source = "  ".join(
+                    (f"{REV}{m}{RESET}" if n == item.method else f"{DIM}{m}{RESET}")
+                    for n, m in enumerate(item.methods))
+            elif item.methods:
+                source = f"{DIM}{item.methods[0]}{RESET}"
+            colour = {"ok": GREEN, "update": YELLOW, "missing": "", "error": RED}.get(item.tone, "")
+            label = _fit(item.label, 30).ljust(30)
+            status = _fit(item.status, max(width - 62, 10)).ljust(max(width - 62, 10))
+            pointer = f"{BOLD}›{RESET}" if i == row_index else " "
+            lines.append(f"{pointer} {box} {label} {colour}{status}{RESET} {source}")
+        note = rows[row_index][1].note
+        lines.append("")
+        lines.append(f"{DIM}{_fit(note, width)}{RESET}" if note else "")
+        out.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
+        out.flush()
+
+    out.write("\x1b[?1049h\x1b[?25l")  # alternate screen, hide cursor
+    try:
+        with _Keys() as keys:
+            while True:
+                draw()
+                key = keys.read()
+                item = rows[selectable[cursor]][1]
+                if key in ("up", "k"):
+                    cursor = max(cursor - 1, 0)
+                elif key in ("down", "j"):
+                    cursor = min(cursor + 1, len(selectable) - 1)
+                elif key == "space" and not item.locked:
+                    item.checked = not item.checked
+                elif key in ("left", "h") and len(item.methods) > 1:
+                    item.method = (item.method - 1) % len(item.methods)
+                    item.checked = item.checked or not item.locked
+                elif key in ("right", "l") and len(item.methods) > 1:
+                    item.method = (item.method + 1) % len(item.methods)
+                    item.checked = item.checked or not item.locked
+                elif key == "a":
+                    for _, it in (r for r in rows if r[0] == "item"):
+                        if not it.locked and it.tone != "ok":
+                            it.checked = True
+                elif key == "n":
+                    for _, it in (r for r in rows if r[0] == "item"):
+                        if not it.locked:
+                            it.checked = False
+                elif key == "enter":
+                    return True
+                elif key in ("esc", "q"):
+                    return False
+                if on_change:
+                    on_change(items)
+    finally:
+        out.write("\x1b[?25h\x1b[?1049l")  # show cursor, main screen
+        out.flush()

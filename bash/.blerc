@@ -1,0 +1,26 @@
+# ~/.blerc - ble.sh configuration
+
+# Inline autosuggestions (Fish-like predictions)
+bleopt complete_auto_complete=1
+bleopt complete_auto_delay=0
+
+# Show suggestions in gray text as you type
+bleopt complete_ambiguous=1
+
+# History settings
+bleopt history_share=1
+
+# Completion menu
+bleopt complete_menu_color=1
+
+# Performance
+bleopt edit_vbell=0
+
+# Use Catppuccin Mocha color scheme
+bleopt color_scheme=catppuccin_mocha
+
+# Keybindings: Ctrl+Space to accept autosuggestion
+# Bind in auto_complete mode (when suggestions are shown)
+ble-bind -m 'auto_complete' -f 'C-@' 'auto_complete/@end insert'
+
+ble/path#remove-glob PATH '/mnt/*'

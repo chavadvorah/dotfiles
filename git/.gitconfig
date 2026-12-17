@@ -1,0 +1,6 @@
+# Name and email are per machine, in ~/.config/git/config (not in the dotfiles repo).
+# Set them with: dotfiles git-identity
+[core]
+	autocrlf = input
+	eol = lf
+	editor = nvim

@@ -1,11 +1,13 @@
 # dotfiles
 
-Config for PowerShell, Neovim, vifm, Claude Code, Windows Terminal and git,
-for Windows and Linux.
+Config for PowerShell, Neovim, vifm, Claude Code, Windows Terminal, git and
+(on Linux) bash, plus a setup tool that installs the programs they use, for
+Windows and Linux.
 
 The real files stay where each program reads them. This repo holds copies,
 and `dotfiles.py` moves them in either direction. `manifest.toml` lists every
-tracked file and its location on each OS.
+tracked file and its location on each OS; files with only a `linux` (or only
+a `windows`) location are used on that OS alone.
 
 ## Everyday use
 
@@ -21,6 +23,11 @@ python dotfiles.py save      # copy the real files in and commit them
 Running with no command shows `status`.
 
 Don't edit the copies in this repo: `save` overwrites them with the real files.
+
+**Two machines:** `save` copies *this* machine's files in. Before saving on a
+machine whose files are older (say Arch after editing on Windows), run
+`git pull` and `install` there first, or `save` will bring the old versions
+back into the repo.
 
 ## New machine
 
@@ -44,20 +51,68 @@ cd ~/dotfiles
 
 `install` backs up any file it replaces as `<name>.bak-<date-time>` next to it,
 and clones the vifm color schemes if they're missing. Files that already match
-are left alone.
+are left alone. If the `~/.gitconfig` it replaces has a name and email, they
+move into this machine's `~/.config/git/config` (see Git identity below).
+
+Then `install` opens the **setup checklist** (below). `install --no-setup`
+skips it.
 
 The Linux binary was built on Arch (glibc 2.42) and won't start on distros
 with an older glibc (e.g. Ubuntu 24.04). Use `python3 dotfiles.py install`
 there, or rebuild the binary on that machine (below).
 
+## Setup checklist
+
+```
+python dotfiles.py setup           # the checklist (needs a terminal)
+python dotfiles.py setup --list    # just print what's installed and what's new
+python dotfiles.py setup --yes     # install everything checked, no checklist
+```
+
+It checks every program in `programs.toml` against its latest release and
+shows a checklist, grouped: build tools, editor and shell, code tools, Unix
+tools, shell tools (Linux), editor setup (font, Neovim plugins), accounts
+(git name and email, SSH key, GitHub and Claude sign-in, Claude plugins) and,
+on Windows, system settings (long paths, Explorer, Developer Mode, WSL).
+
+- Missing things start checked; outdated ones are offered, unchecked; things
+  that are fine are shown with a ✓ and can't be selected.
+- Keys: ↑/↓ or j/k move, space checks, ←/→ or h/l change how a program is
+  installed (**build** from the latest git tag, download the **release**, or
+  the package manager), `a`/`n` all/none, Enter runs, q quits.
+- Building needs compilers (VS Build Tools, CMake, Rust, Go …); checking a
+  build checks its toolchains too.
+- Programs go in `%LOCALAPPDATA%\Programs\dotfiles` (Windows, added to your
+  user PATH) or `~/.local/opt/dotfiles` (Linux, linked into `~/.local/bin`).
+- Windows settings that need admin are collected and run together after
+  one admin prompt.
+- Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
+  checks an hour; a few `--list` runs use that up and versions then show
+  "latest unknown". Signing in lifts the limit.
+
+**Test mode:** set `DOTFILES_HOME` to an empty folder and everything (configs
+and programs) goes inside it; package managers, the registry and admin steps
+are only printed.
+
+### Git identity
+
+Your name and email are per machine, in `~/.config/git/config`, which isn't
+in the repo. `python dotfiles.py git-identity` (or the checklist) asks for
+them. When you're signed in with `gh`, it suggests GitHub's private
+`<id>+<user>@users.noreply.github.com` address, which links commits to your
+account without publishing your real email.
+
 ## Tracking another file
 
 Add a `[[file]]` entry to `manifest.toml` with its path in the repo and its
-real location on each OS, then run `save`.
+real location on each OS, then run `save`. Add `executable = true` for
+scripts. To add a program to the checklist, add a `[[program]]` to
+`programs.toml` (its header explains the fields).
 
 ## Rebuilding the binaries
 
-After changing `dotfiles.py`, rebuild so the binaries match:
+After changing `dotfiles.py` or `dotfiles_setup/`, rebuild so the binaries
+match:
 
 ```
 python dotfiles.py build                # Windows -> bin/dotfiles-windows-x64.exe
@@ -72,12 +127,22 @@ none (as in WSL), it installs one into a separate cache folder
 
 - Credentials and keys: `~/.ssh`, `~/.claude/.credentials.json`,
   `~/.claude.json`, `~/.claude-mem/settings.json` (holds API tokens).
+- Your git name and email (`~/.config/git/config`, see above).
 - Program state and history: `vifminfo.json`, Claude's history, sessions and
-  caches.
+  caches; `~/.claude/skills` (synced by claude.ai).
 - `vifm/colors`: a clone of github.com/vifm/vifm-colors; `install` clones it.
+- Arch leftovers replaced by the shared configs: `.vimrc` and
+  `~/.config/nvim/coc-settings.json` (Vim + coc, now Neovim + `init.lua`).
+
+## Claude Code hook
+
+`claude/hooks/inline_command_guard.py` blocks heredocs and long or
+quote-heavy inline shell commands (see `CLAUDE.md`); `settings.json` runs it
+for every Bash/PowerShell call on both OSes. Its tests:
+`python ~/.claude/hooks/test_inline_command_guard.py` (ends `FAILURES: 0`).
 
 ## Linux notes
 
-The PowerShell profile and `init.lua` still contain Windows-only pieces
-(`nvim.exe`, `vifm.exe`, Chocolatey, the `:VifmConfig` path), so they load
-on Linux but those parts won't work there yet.
+The PowerShell profile is installed on Linux too, but its Windows parts
+(`nvim.exe`, Chocolatey) only work on Windows. `init.lua` and `vifmrc` work
+on both.
