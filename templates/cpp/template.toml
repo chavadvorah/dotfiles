@@ -1,0 +1,26 @@
+name = "C++"
+summary = "C++20 (C too): CMake presets + Ninja, clang, clangd; tests with CTest"
+tools = ["cmake", "ninja", "llvm"]
+tools_windows = ["msvc"]   # clang links against the Visual Studio libraries
+tools_linux = ["cc"]
+servers = ["llvm"]
+
+gitignore = """
+build/
+"""
+
+layout = """
+- `src/main.cpp`: the program; `src/{{ident}}.cpp`, `src/{{ident}}.hpp`: the code it uses (a library, so tests link it too)
+- `tests/{{ident}}_test.cpp`: tests, run by CTest
+- `CMakeLists.txt`, `CMakePresets.json`: the build (presets: debug, release, vcpkg)
+- `build/<preset>/`: build output; `build/debug/compile_commands.json` is what clangd reads (see `.clangd`)
+"""
+
+notes = """
+- `make` runs `cmake --preset debug` (first time) and `cmake --build --preset debug`; `make release` builds optimized into build/release.
+- Compiler: clang, C++20 (C17 for any .c files), `-Wall -Wextra -Wpedantic`. Keep the build warning-free.
+- Code lives in namespace `{{ident}}`. A new .cpp goes into the `{{ident}}_lib` sources in CMakeLists.txt; `main.cpp` stays thin.
+- Tests are plain C++: `CHECK(cond)` counts failures and the program returns non-zero. A new test file needs `add_executable` + `add_test` in CMakeLists.txt.
+- Format with clang-format (`make fmt`; style in `.clang-format`).
+- Libraries come from vcpkg in manifest mode: add a `vcpkg.json` and use the `vcpkg` preset (needs `VCPKG_ROOT`).
+"""

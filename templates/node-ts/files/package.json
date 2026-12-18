@@ -1,0 +1,13 @@
+{
+    "name": "{{kebab}}",
+    "private": true,
+    "version": "0.1.0",
+    "type": "module",
+    "bin": { "{{kebab}}": "dist/index.js" },
+    "scripts": {
+        "build": "tsc",
+        "start": "node dist/index.js",
+        "test": "vitest run",
+        "fmt": "prettier --write ."
+    }
+}

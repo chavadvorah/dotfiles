@@ -1,0 +1,20 @@
+name = "Rust"
+summary = "Rust with cargo (binary + library crate); cargo test; rustfmt"
+tools = ["rust"]
+tools_windows = ["msvc"]   # the MSVC linker
+servers = ["rust-analyzer"]
+
+gitignore = """
+target/
+"""
+
+layout = """
+- `src/main.rs`: the program; `src/lib.rs`: the library it uses, with unit tests at the bottom (`#[cfg(test)]`)
+- `Cargo.toml`: the package and its dependencies; `Cargo.lock` pins versions (commit it)
+"""
+
+notes = """
+- Standard cargo workflow: `cargo add <crate>` adds a dependency; `make` = `cargo build`, `make test` = `cargo test`, `make fmt` = `cargo fmt`.
+- Edition 2024. Keep `cargo clippy` clean if you add it.
+- Unit tests live in `mod tests` at the bottom of each file; integration tests go in `tests/`.
+"""

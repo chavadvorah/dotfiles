@@ -85,17 +85,21 @@ python dotfiles.py setup --yes     # install everything checked, no checklist
 
 It checks every program in `programs.toml` against its latest release and
 shows a checklist, grouped: build tools, editor and shell, code tools, Unix
-tools, shell tools (Linux), editor setup (font, Neovim plugins), accounts
-(git name and email, SSH key, GitHub and Claude sign-in, Claude plugins) and,
-on Windows, system settings (long paths, Explorer, Developer Mode, WSL).
+tools, shell tools (Linux), language toolchains and language servers (for
+`new`, below), editor setup (font, Neovim plugins), accounts (git name and
+email, SSH key, GitHub and Claude sign-in, Claude plugins) and, on Windows,
+system settings (long paths, Explorer, Developer Mode, WSL).
 
-- Missing things start checked; outdated ones are offered, unchecked; things
-  that are fine are shown with a ✓ and can't be selected.
+- Missing things start checked, except language toolchains and servers;
+  outdated ones are offered, unchecked; things that are fine are shown with a
+  ✓ and can't be selected.
 - Keys: ↑/↓ or j/k move, space checks, ←/→ or h/l change how a program is
-  installed (**build** from the latest git tag, download the **release**, or
-  the package manager), `a`/`n` all/none, Enter runs, q quits.
+  installed (**build** from the latest git tag, download the **release**, the
+  package manager, or another tool such as npm, uv, dotnet, go, rustup, ghcup,
+  opam, cs or luarocks), `a`/`n` all/none, Enter runs, q quits.
 - Building needs compilers (VS Build Tools, CMake, Rust, Go …); checking a
-  build checks its toolchains too.
+  build checks its toolchains too, and checking an npm/uv/... install checks
+  that tool when it's missing.
 - Programs go in `%LOCALAPPDATA%\Programs\dotfiles` (Windows, added to your
   user PATH) or `~/.local/opt/dotfiles` (Linux, linked into `~/.local/bin`).
 - Windows settings that need admin are collected and run together after
@@ -115,6 +119,47 @@ in the repo. `python dotfiles.py git-identity` (or the checklist) asks for
 them. When you're signed in with `gh`, it suggests GitHub's private
 `<id>+<user>@users.noreply.github.com` address, which links commits to your
 account without publishing your real email.
+
+## New coding workspace
+
+```
+python dotfiles.py new my-tool                    # pick languages in a checklist
+python dotfiles.py new my-tool --lang cpp,python  # or name them
+python dotfiles.py new --list-languages
+```
+
+It creates `~/dev/my-tool` (`--dir` picks another parent folder) with, for
+each language: the usual folder layout, starter code and one passing test,
+plus one `Makefile`, `README.md`, `CLAUDE.md` and `.gitignore` for the whole
+workspace. With several languages each gets its own subfolder (`cpp/`,
+`python/`, ...) and the top Makefile runs every target in each of them.
+
+- **Make targets, the same everywhere:** `make` (build), `make run`,
+  `make test`, `make fmt`, `make clean`, `make setup` (dependencies). They
+  call the language's own tool: CMake presets + Ninja + clang for C/C++, uv
+  for Python, npm + Vite/Vitest for HTML/TS/JS, dotnet for C#/VB, Gradle for
+  Java, scala-cli, cargo, go, dune, cabal, fpm, fpc, SBCL/ASDF, SWI-Prolog,
+  busted, Icarus Verilog, sqlite3, xmllint/xsltproc. On Windows the recipes
+  run in PowerShell 7, on Linux in sh. Neovim's `:Make` runs `make`.
+- **Tools:** anything missing (compilers, build tools, the language server)
+  is offered in the setup checklist first; `--no-tools` skips that, `--yes`
+  installs without the checklist. Neovim enables each language server that's
+  installed.
+- **git:** the first commit goes on `main`, then you're on a `dev` branch.
+  It asks whether to create a GitHub repo (private or public) and push;
+  `--github no|private|public` answers up front.
+
+Languages: C, C++, HTML (Vite web app), TypeScript, JavaScript, Python, XML,
+C#, Java, Scala, Common Lisp, OCaml, Prolog, Go, Rust, SQL (SQLite), Visual
+Basic .NET, Fortran, Pascal, Lua, Haskell, Verilog. C with C++ makes one CMake
+project; HTML with TypeScript or JavaScript makes one Vite project (without
+HTML, a Node project).
+
+Each language is a folder in `templates/`: `template.toml` (tools, one-time
+generator commands such as `dotnet new`, and the text for README.md,
+CLAUDE.md and .gitignore), `make.mk` (its Makefile targets) and `files/`
+(copied with `{{name}}`, `{{ident}}`, `{{Pascal}}`, ... filled in). Edit
+them to change what new workspaces get.
 
 ## Tracking another file
 

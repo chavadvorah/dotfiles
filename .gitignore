@@ -1,5 +1,7 @@
 __pycache__/
-*.spec
-build/
-bin/
+/*.spec
+# The binaries (published as GitHub Release files) and PyInstaller's work
+# folder; anchored so templates/*/files/bin and build folders stay tracked
+/build/
+/bin/
 dotfiles_setup/_build_info.py

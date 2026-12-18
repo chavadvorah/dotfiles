@@ -1,0 +1,25 @@
+name = "Java"
+summary = "Java with Gradle (Kotlin DSL, application plugin) and JUnit 5"
+tools = ["jdk", "gradle"]
+servers = ["jdtls"]
+generate = ["gradle wrapper --quiet"]
+
+gitignore = """
+.gradle/
+build/
+bin/
+!gradle/wrapper/gradle-wrapper.jar
+"""
+
+layout = """
+- `src/main/java/{{ident}}/`: the code (`App.java` has `main`)
+- `src/test/java/{{ident}}/`: JUnit 5 tests
+- `build.gradle.kts`, `settings.gradle.kts`: the build; `gradlew` / `gradlew.bat`: the Gradle wrapper (commit it)
+"""
+
+notes = """
+- Build with the Gradle wrapper (the Makefile uses `./gradlew` when it exists): `make` assembles, `make run` runs `App`, `make test` runs JUnit.
+- Package `{{ident}}`; one public class per file.
+- Dependencies go in `build.gradle.kts` (`implementation(...)`, `testImplementation(...)`), from Maven Central.
+- No formatter is set up; follow the existing style (4-space indents).
+"""

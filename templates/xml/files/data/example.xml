@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<library xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="../schema/{{ident}}.xsd">
+    <book id="b1">
+        <title>The Structure and Interpretation of Computer Programs</title>
+        <author>Harold Abelson, Gerald Jay Sussman</author>
+        <year>1985</year>
+    </book>
+    <book id="b2">
+        <title>The C Programming Language</title>
+        <author>Brian Kernighan, Dennis Ritchie</author>
+        <year>1978</year>
+    </book>
+</library>

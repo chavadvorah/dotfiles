@@ -1,0 +1,12 @@
+name = "{{ident}}"
+version = "0.1.0"
+author = "{{author}}"
+
+[build]
+auto-executables = true
+auto-tests = true
+
+[fortran]
+implicit-typing = false
+implicit-external = false
+source-form = "free"

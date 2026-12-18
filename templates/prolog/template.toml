@@ -1,0 +1,20 @@
+name = "Prolog"
+summary = "SWI-Prolog: a module, a main script, and plunit tests"
+tools = ["swipl"]
+servers = []
+
+gitignore = """
+build/
+"""
+
+layout = """
+- `src/{{ident}}.pl`: the module (exports the predicates); `src/main.pl`: the program (`make run`)
+- `tests/test_{{ident}}.pl`: plunit tests
+"""
+
+notes = """
+- SWI-Prolog. Code goes in modules under src/ with explicit export lists; main.pl only wires them up.
+- Tests use plunit (`:- begin_tests(...)`, `test(name) :- ...`, `assertion/1`); `make test` runs `run_tests`.
+- `make` loads the module to check it compiles (warnings about singleton variables mean a bug).
+- No formatter; 4-space indents, one clause head per line.
+"""

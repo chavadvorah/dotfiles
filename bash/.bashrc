@@ -40,6 +40,15 @@ export JAVA_HOME="/usr/lib/jvm/default/"
 export VCPKG_ROOT="$HOME/dev/vcpkg/"
 export PATH="$PATH:$HOME/.dotnet/tools:$JAVA_HOME/bin:$HOME/.yarn/bin:$HOME/node_modules/.bin/:$HOME/.local/bin/:$VCPKG_ROOT"
 
+# Language toolchains' own bin folders (installed by `dotfiles setup` / `dotfiles new`)
+for d in "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.ghcup/bin" \
+         "$HOME/.local/share/coursier/bin" "$HOME/.luarocks/bin"; do
+    [[ -d "$d" && ":$PATH:" != *":$d:"* ]] && PATH="$PATH:$d"
+done
+unset d
+command -v opam >/dev/null && eval "$(opam env --shell=bash 2>/dev/null)"
+command -v luarocks >/dev/null && eval "$(luarocks path --bin 2>/dev/null | grep -v '^export PATH')"
+
 # Prompt setup
 source "$HOME/.local/bin/git-prompt.sh"
 PS1='[\u@\h \W$(__git_ps1 " (%s)")]\$ '

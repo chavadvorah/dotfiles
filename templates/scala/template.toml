@@ -1,0 +1,24 @@
+name = "Scala"
+summary = "Scala 3 with scala-cli; munit tests"
+tools = ["jdk", "scala-cli"]
+servers = ["metals"]
+generate = ["scala-cli setup-ide ."]
+
+gitignore = """
+.scala-build/
+.bsp/
+.metals/
+.bloop/
+"""
+
+layout = """
+- `project.scala`: scala-cli settings (`//> using` lines: Scala version, dependencies)
+- `src/`: the code (`Main.scala` has the entry point); tests are the `*.test.scala` files
+"""
+
+notes = """
+- scala-cli builds everything: dependencies are `//> using dep org::name::version` lines in project.scala (tests: `//> using test.dep`).
+- Scala 3 syntax (indentation-based is fine; be consistent).
+- Tests use munit (`class X extends munit.FunSuite`) in files ending `.test.scala`; `make test` runs them.
+- `make fmt` runs scalafmt through scala-cli.
+"""

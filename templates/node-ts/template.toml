@@ -1,0 +1,25 @@
+name = "Node (TypeScript)"
+summary = "Node.js program in TypeScript (tsc); Vitest tests; Prettier"
+dir = "node"
+tools = ["node"]
+servers = ["ts-ls"]
+generate = ["npm install --save-dev typescript @types/node vitest prettier"]
+
+gitignore = """
+node_modules/
+dist/
+"""
+
+layout = """
+- `src/index.ts`: the program; `src/{{ident}}.ts`: the code it uses
+- `tests/`: Vitest tests (`*.test.ts`)
+- `dist/`: tsc output (`make` builds it, `make run` runs `dist/index.js`)
+- `package.json`: scripts and dev dependencies; `package-lock.json` pins versions (commit it)
+"""
+
+notes = """
+- ES modules with Node's resolution: imports between source files end in `.js` (`./{{ident}}.js`), even though the files are .ts.
+- TypeScript is strict; `make` compiles src/ into dist/ with tsc.
+- Tests use Vitest (`make test`), files `tests/*.test.ts`.
+- Format with Prettier (`make fmt`). Add packages with `npm install <pkg>` (or `--save-dev` for tools).
+"""

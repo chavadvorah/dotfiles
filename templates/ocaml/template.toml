@@ -1,0 +1,21 @@
+name = "OCaml"
+summary = "OCaml with opam and dune: library, executable, test; ocamlformat"
+tools = ["opam", "dune"]
+servers = ["ocamllsp"]
+
+gitignore = """
+_build/
+_opam/
+"""
+
+layout = """
+- `lib/`: the library `{{ident}}` (module `{{Ident}}`); `bin/main.ml`: the program
+- `test/`: tests (plain `assert`s; `make test` runs them)
+- `dune-project` and the `dune` files: the build
+"""
+
+notes = """
+- dune builds everything: `make` = `dune build`, `make run` = `dune exec bin/main.exe`, `make test` = `dune test`.
+- Code goes in lib/ (tested); bin/main.ml stays thin. A new library dependency goes in the `libraries` field of the relevant `dune` file, after `opam install <pkg>`.
+- Format with ocamlformat (`make fmt` runs `dune fmt`; settings in `.ocamlformat`).
+"""

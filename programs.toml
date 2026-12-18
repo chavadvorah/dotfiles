@@ -16,8 +16,16 @@
 #   detect   how to tell it's installed when there's no command on PATH:
 #            "file:<path>", "vswhere" (VS Build Tools), "appx:<package>"
 #   pkg      package manager ids: winget, choco (Windows, admin), pacman, apt
+#   via      install with another tool: { npm | uv | dotnet | go | rustup |
+#            ghcup | opam | cs | luarocks = "package(s)" } (that tool is
+#            checked too when it's missing)
 #   replaces winget / choco ids of an older install to remove once the new one
 #            works (otherwise the old one would stay first on PATH)
+#
+# Release options: bin (see below), file = regex for the program inside the
+# archive when it isn't named like `command` (renamed to it).
+# optional = true: offered but not checked by default (language toolchains and
+# servers; `dotfiles new` checks the ones a workspace needs).
 #
 # command = executable that shows the program is installed (`command --version`
 # gives its version unless version_args says otherwise). Release and build
@@ -423,6 +431,421 @@ repo = "jgm/pandoc"
 [program.linux]
 release = { asset = 'pandoc-[\d.]+-linux-amd64\.tar\.gz$' }
 pkg = { pacman = "pandoc-cli", apt = "pandoc" }
+
+# ─── Languages (for `dotfiles new`) ─────────────────────────────────────────
+
+[[program]]
+id = "uv"
+name = "uv (Python)"
+group = "Languages"
+optional = true
+command = "uv"
+repo = "astral-sh/uv"
+[program.windows]
+release = { asset = 'uv-x86_64-pc-windows-msvc\.zip$' }
+pkg = { winget = "astral-sh.uv" }
+[program.linux]
+release = { asset = 'uv-x86_64-unknown-linux-gnu\.tar\.gz$' }
+pkg = { pacman = "uv" }
+
+[[program]]
+id = "jdk"
+name = "Java JDK (LTS)"
+group = "Languages"
+optional = true
+command = "javac"
+[program.windows]
+pkg = { winget = "Microsoft.OpenJDK.25" }
+[program.linux]
+pkg = { pacman = "jdk-openjdk", apt = "default-jdk" }
+
+[[program]]
+id = "gradle"
+name = "Gradle"
+group = "Languages"
+optional = true
+command = "gradle"
+[program.windows]
+release = { source = "gradle", bin = "gradle-*/bin" }
+[program.linux]
+release = { source = "gradle", bin = "gradle-*/bin" }
+pkg = { pacman = "gradle" }
+
+[[program]]
+id = "scala-cli"
+name = "scala-cli"
+group = "Languages"
+optional = true
+command = "scala-cli"
+repo = "VirtusLab/scala-cli"
+[program.windows]
+release = { asset = 'scala-cli-x86_64-pc-win32\.zip$', file = '^scala-cli.*\.exe$' }
+[program.linux]
+release = { asset = 'scala-cli-x86_64-pc-linux\.gz$' }
+
+[[program]]
+id = "coursier"
+name = "Coursier (Scala installer)"
+group = "Languages"
+optional = true
+command = "cs"
+version_args = ["version"]
+repo = "coursier/coursier"
+[program.windows]
+release = { asset = 'cs-x86_64-pc-win32\.zip$', file = '^cs-.*\.exe$' }
+[program.linux]
+release = { asset = 'cs-x86_64-pc-linux\.gz$' }
+
+[[program]]
+id = "sbcl"
+name = "SBCL (Common Lisp)"
+group = "Languages"
+optional = true
+command = "sbcl"
+[program.windows]
+pkg = { winget = "SBCL.SBCL" }
+[program.linux]
+pkg = { pacman = "sbcl", apt = "sbcl" }
+
+[[program]]
+id = "opam"
+name = "opam (OCaml)"
+group = "Languages"
+optional = true
+command = "opam"
+[program.windows]
+pkg = { winget = "OCaml.opam" }
+[program.linux]
+pkg = { pacman = "opam", apt = "opam" }
+
+[[program]]
+id = "dune"
+name = "dune + ocamlformat"
+group = "Languages"
+optional = true
+command = "dune"
+[program.windows]
+via = { opam = "dune ocamlformat" }
+[program.linux]
+via = { opam = "dune ocamlformat" }
+
+[[program]]
+id = "swipl"
+name = "SWI-Prolog"
+group = "Languages"
+optional = true
+command = "swipl"
+[program.windows]
+pkg = { winget = "SWI-Prolog.SWI-Prolog" }
+[program.linux]
+pkg = { pacman = "swi-prolog", apt = "swi-prolog" }
+
+[[program]]
+id = "sqlite"
+name = "SQLite"
+group = "Languages"
+optional = true
+command = "sqlite3"
+[program.windows]
+pkg = { winget = "SQLite.SQLite" }
+[program.linux]
+pkg = { pacman = "sqlite", apt = "sqlite3" }
+
+[[program]]
+id = "haskell"
+name = "Haskell (ghcup: GHC, cabal)"
+group = "Languages"
+optional = true
+command = "cabal"
+[program.windows]
+release = { source = "ghcup" }
+[program.linux]
+release = { source = "ghcup" }
+
+[[program]]
+id = "gfortran"
+name = "gfortran"
+group = "Languages"
+optional = true
+command = "gfortran"
+[program.windows]
+pkg = { winget = "BrechtSanders.WinLibs.POSIX.UCRT" }
+[program.linux]
+pkg = { pacman = "gcc-fortran", apt = "gfortran" }
+
+[[program]]
+id = "fpm"
+name = "fpm (Fortran package manager)"
+group = "Languages"
+optional = true
+command = "fpm"
+repo = "fortran-lang/fpm"
+[program.windows]
+release = { asset = 'fpm-[\d.]+-windows-x86_64-gcc-\d+\.exe$' }
+[program.linux]
+release = { asset = 'fpm-[\d.]+-linux-x86_64-gcc-\d+$' }
+
+[[program]]
+id = "fpc"
+name = "Free Pascal"
+group = "Languages"
+optional = true
+command = "fpc"
+version_args = ["-iV"]
+[program.windows]
+pkg = { winget = "FreePascal.FreePascalCompiler" }
+[program.linux]
+pkg = { pacman = "fpc", apt = "fpc" }
+
+[[program]]
+id = "lua"
+name = "Lua"
+group = "Languages"
+optional = true
+command = "lua"
+version_args = ["-v"]
+[program.windows]
+pkg = { winget = "DEVCOM.Lua" }
+[program.linux]
+pkg = { pacman = "lua", apt = "lua5.4" }
+
+[[program]]
+id = "luarocks"
+name = "LuaRocks"
+group = "Languages"
+optional = true
+command = "luarocks"
+[program.windows]
+pkg = { winget = "DEVCOM.Lua" }   # comes with Lua
+[program.linux]
+pkg = { pacman = "luarocks", apt = "luarocks" }
+
+[[program]]
+id = "busted"
+name = "busted (Lua tests)"
+group = "Languages"
+optional = true
+command = "busted"
+[program.windows]
+via = { luarocks = "busted" }
+[program.linux]
+via = { luarocks = "busted" }
+
+[[program]]
+id = "iverilog"
+name = "Icarus Verilog"
+group = "Languages"
+optional = true
+command = "iverilog"
+version_args = ["-V"]
+[program.windows]
+pkg = { winget = "Icarus.Verilog" }
+[program.linux]
+pkg = { pacman = "iverilog", apt = "iverilog" }
+
+[[program]]
+id = "verilator"
+name = "Verilator (Verilog lint)"
+group = "Languages"
+optional = true
+command = "verilator"
+[program.linux]
+pkg = { pacman = "verilator", apt = "verilator" }
+
+[[program]]
+id = "xmllint"
+name = "xmllint + xsltproc"
+group = "Languages"
+optional = true
+command = "xmllint"
+[program.windows]
+pkg = { choco = "xsltproc" }
+[program.linux]
+pkg = { pacman = "libxml2", apt = "libxml2-utils" }
+
+[[program]]
+id = "xsltproc"
+name = "xsltproc"
+group = "Languages"
+optional = true
+command = "xsltproc"
+[program.linux]
+pkg = { pacman = "libxslt", apt = "xsltproc" }
+
+# ─── Language servers (Neovim enables each one that's installed) ────────────
+
+[[program]]
+id = "basedpyright"
+name = "basedpyright (Python)"
+group = "Language servers"
+optional = true
+command = "basedpyright"
+[program.windows]
+via = { uv = "basedpyright" }
+[program.linux]
+via = { uv = "basedpyright" }
+
+[[program]]
+id = "ruff"
+name = "ruff (Python lint/format)"
+group = "Language servers"
+optional = true
+command = "ruff"
+[program.windows]
+via = { uv = "ruff" }
+[program.linux]
+via = { uv = "ruff" }
+
+[[program]]
+id = "ts-ls"
+name = "typescript-language-server"
+group = "Language servers"
+optional = true
+command = "typescript-language-server"
+[program.windows]
+via = { npm = "typescript typescript-language-server" }
+[program.linux]
+via = { npm = "typescript typescript-language-server" }
+
+[[program]]
+id = "web-ls"
+name = "HTML/CSS/JSON servers"
+group = "Language servers"
+optional = true
+command = "vscode-html-language-server"
+version_args = ["--version"]
+[program.windows]
+via = { npm = "vscode-langservers-extracted" }
+[program.linux]
+via = { npm = "vscode-langservers-extracted" }
+
+[[program]]
+id = "csharp-ls"
+name = "csharp-ls (C#)"
+group = "Language servers"
+optional = true
+command = "csharp-ls"
+[program.windows]
+via = { dotnet = "csharp-ls" }
+[program.linux]
+via = { dotnet = "csharp-ls" }
+
+[[program]]
+id = "jdtls"
+name = "jdtls (Java)"
+group = "Language servers"
+optional = true
+command = "jdtls"
+version_args = ["--help"]
+[program.windows]
+release = { source = "jdtls", bin = "bin" }
+[program.linux]
+release = { source = "jdtls", bin = "bin" }
+
+[[program]]
+id = "metals"
+name = "Metals (Scala)"
+group = "Language servers"
+optional = true
+command = "metals"
+version_args = ["--version"]
+[program.windows]
+via = { cs = "metals" }
+[program.linux]
+via = { cs = "metals" }
+
+[[program]]
+id = "rust-analyzer"
+name = "rust-analyzer"
+group = "Language servers"
+optional = true
+command = "rust-analyzer"
+[program.windows]
+via = { rustup = "rust-analyzer" }
+[program.linux]
+via = { rustup = "rust-analyzer" }
+
+[[program]]
+id = "gopls"
+name = "gopls (Go)"
+group = "Language servers"
+optional = true
+command = "gopls"
+version_args = ["version"]
+[program.windows]
+via = { go = "golang.org/x/tools/gopls@latest" }
+[program.linux]
+via = { go = "golang.org/x/tools/gopls@latest" }
+
+[[program]]
+id = "hls"
+name = "haskell-language-server"
+group = "Language servers"
+optional = true
+command = "haskell-language-server-wrapper"
+[program.windows]
+via = { ghcup = "hls" }
+[program.linux]
+via = { ghcup = "hls" }
+
+[[program]]
+id = "ocamllsp"
+name = "ocaml-lsp-server"
+group = "Language servers"
+optional = true
+command = "ocamllsp"
+[program.windows]
+via = { opam = "ocaml-lsp-server" }
+[program.linux]
+via = { opam = "ocaml-lsp-server" }
+
+[[program]]
+id = "fortls"
+name = "fortls (Fortran)"
+group = "Language servers"
+optional = true
+command = "fortls"
+[program.windows]
+via = { uv = "fortls" }
+[program.linux]
+via = { uv = "fortls" }
+
+[[program]]
+id = "verible"
+name = "Verible (Verilog server, format)"
+group = "Language servers"
+optional = true
+command = "verible-verilog-ls"
+repo = "chipsalliance/verible"
+[program.windows]
+release = { asset = 'verible-.*-win64\.zip$' }
+[program.linux]
+release = { asset = 'verible-.*-linux-static-x86_64\.tar\.gz$' }
+
+[[program]]
+id = "sqls"
+name = "sqls (SQL)"
+group = "Language servers"
+optional = true
+command = "sqls"
+version_args = ["--version"]
+repo = "sqls-server/sqls"
+[program.windows]
+release = { asset = 'sqls-windows-[\d.]+\.zip$' }
+[program.linux]
+release = { asset = 'sqls-linux-[\d.]+\.zip$' }
+
+[[program]]
+id = "lemminx"
+name = "LemMinX (XML)"
+group = "Language servers"
+optional = true
+command = "lemminx"
+repo = "redhat-developer/vscode-xml"
+[program.windows]
+release = { asset = 'lemminx-win32\.zip$', file = '^lemminx.*\.exe$' }
+[program.linux]
+release = { asset = 'lemminx-linux-x86_64\.zip$', file = '^lemminx-linux' }
 
 # ─── Claude Code ────────────────────────────────────────────────────────────
 

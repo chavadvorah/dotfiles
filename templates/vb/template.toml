@@ -1,0 +1,33 @@
+name = "Visual Basic .NET"
+summary = "VB.NET with the .NET SDK: a solution with a console app and an xUnit test project"
+tools = ["dotnet"]
+servers = []
+generate_first = true
+generate = [
+    "dotnet new sln --name {{Pascal}}",
+    "dotnet new console --language VB --name {{Pascal}} --output src/{{Pascal}}",
+    "dotnet new xunit --language VB --name {{Pascal}}.Tests --output tests/{{Pascal}}.Tests",
+    "dotnet sln add src/{{Pascal}} tests/{{Pascal}}.Tests",
+    "dotnet add tests/{{Pascal}}.Tests reference src/{{Pascal}}",
+]
+remove = ["tests/{{Pascal}}.Tests/UnitTest1.vb"]
+
+gitignore = """
+bin/
+obj/
+TestResults/
+*.user
+"""
+
+layout = """
+- `{{Pascal}}.sln(x)`: the solution
+- `src/{{Pascal}}/`: the console app (`Program.vb`) and its code (`Greeter.vb`)
+- `tests/{{Pascal}}.Tests/`: xUnit tests
+"""
+
+notes = """
+- Use the dotnet CLI: `dotnet add src/{{Pascal}} package <name>` for NuGet packages; new projects go in src/ or tests/ and into the solution with `dotnet sln add`.
+- `Option Strict On` at the top of each file; keep the build warning-free.
+- Tests use xUnit (`<Fact>`); `make test` runs `dotnet test`.
+- There's no VB language server for Neovim; the compiler (`make`) is the check.
+"""

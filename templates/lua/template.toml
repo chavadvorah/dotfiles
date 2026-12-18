@@ -1,0 +1,21 @@
+name = "Lua"
+summary = "Lua 5.4: a module and a main script; busted tests"
+tools = ["lua", "luarocks", "busted"]
+servers = ["lua-ls"]
+
+gitignore = """
+lua_modules/
+"""
+
+layout = """
+- `src/{{ident}}.lua`: the module (returns a table); `src/main.lua`: the program
+- `spec/*_spec.lua`: busted tests; `.busted` points them at src/
+- `.luarc.json`: settings for lua-language-server (Lua 5.4, busted's globals)
+"""
+
+notes = """
+- Plain Lua 5.4. Modules return a local table (`local M = {} ... return M`); no globals.
+- Tests use busted (`describe`/`it`/`assert.are.equal`), files `spec/*_spec.lua`; `make test` runs them.
+- `make` syntax-checks with `luac -p`. Libraries: `luarocks install --local <rock>`.
+- No formatter set up (StyLua is the common one); 4-space indents.
+"""

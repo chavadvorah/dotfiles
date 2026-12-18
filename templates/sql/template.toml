@@ -1,0 +1,24 @@
+name = "SQL (SQLite)"
+summary = "SQLite: numbered migrations, seed data, queries, and SQL tests"
+dir = "sql"
+tools = ["sqlite"]
+servers = ["sqls"]
+
+gitignore = """
+build/
+*.db-journal
+"""
+
+layout = """
+- `db/migrations/NNN_*.sql`: schema changes, applied in order; `db/seed.sql`: sample data
+- `queries/`: queries to run against the database (`make run` runs `example.sql`)
+- `tests/*.sql`: checks; each inserts a truth value into a table that only accepts true
+- `build/{{ident}}.db`: the database `make` builds from scratch
+"""
+
+notes = """
+- Never edit an applied migration; add the next numbered file in db/migrations/ instead.
+- `make` rebuilds build/{{ident}}.db from the migrations and seed data; `make test` runs tests/*.sql against it.
+- A test is `INSERT INTO checks SELECT <condition>;` after the `checks` table at the top of the file: a false condition fails the insert and the run.
+- SQLite dialect: `STRICT` tables, `INTEGER PRIMARY KEY` ids, ISO-8601 text for dates.
+"""

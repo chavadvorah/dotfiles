@@ -1,0 +1,20 @@
+name = "Fortran"
+summary = "Modern Fortran with fpm (the Fortran package manager) and gfortran"
+tools = ["gfortran", "fpm"]
+servers = ["fortls"]
+
+gitignore = """
+build/
+"""
+
+layout = """
+- `src/{{ident}}.f90`: module `{{ident}}` (the code); `app/main.f90`: the program
+- `test/check.f90`: tests (`error stop` on a failure)
+- `fpm.toml`: the package; dependencies go in its `[dependencies]` table
+"""
+
+notes = """
+- fpm builds everything: `make` = `fpm build`, `make run` = `fpm run`, `make test` = `fpm test`.
+- Free-form Fortran 2008+, `implicit none` everywhere (fpm.toml also turns implicit typing off). Modules over common blocks; `intent` on every dummy argument.
+- A failing check is `error stop 'message'`, which exits non-zero.
+"""

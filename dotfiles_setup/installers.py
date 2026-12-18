@@ -198,7 +198,14 @@ def special_release(source: str, os_key: str):
         active = [e for e in index["releases-index"] if e.get("support-phase") == "active"]
         best = max(active, key=lambda e: version_tuple(e["channel-version"]))
         return best["latest-sdk"], best["channel-version"], None
-    if source in ("rustup", "claude"):
+    if source == "gradle":
+        current = http_json("https://services.gradle.org/versions/current")
+        return current["version"], f"gradle-{current['version']}-bin.zip", current["downloadUrl"]
+    if source == "jdtls":
+        # Eclipse publishes the newest build under a fixed name, with no version API
+        return None, "jdt-language-server-latest.tar.gz", \
+            "https://download.eclipse.org/jdtls/snapshots/jdt-language-server-latest.tar.gz"
+    if source in ("rustup", "claude", "ghcup"):
         return None, None, None  # these install and update themselves
     raise SetupError(f"unknown release source {source!r}")
 
@@ -245,6 +252,12 @@ def unpack(archive: Path, target: Path, command: str) -> None:
     elif name.endswith(".7z.exe"):  # self-extracting archive (PortableGit)
         subprocess.run([str(archive), f"-o{target}", "-y"], check=True,
                        stdout=subprocess.DEVNULL)
+    elif name.endswith(".gz"):  # one gzipped program (scala-cli, cs on Linux)
+        import gzip
+        dest = target / (command + EXE)
+        with gzip.open(archive, "rb") as src, open(dest, "wb") as out:
+            shutil.copyfileobj(src, out)
+        os.chmod(dest, 0o755)
     else:  # a single program file
         dest = target / (command + EXE)
         shutil.copyfile(archive, dest)
@@ -397,7 +410,8 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
             exe = download(ctx, "https://win.rustup.rs/x86_64", "rustup-init.exe")
             ctx.system([str(exe), "-y"], "installing Rust")
         else:
-            ctx.system(["sh", "-c", "curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y"],
+            # --no-modify-path: the tracked .bashrc already adds ~/.cargo/bin
+            ctx.system(["sh", "-c", "curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path"],
                        "installing Rust")
         os.environ["PATH"] = str(Path.home() / ".cargo" / "bin") + os.pathsep + os.environ["PATH"]
         return
@@ -407,6 +421,23 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
                ["sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"])
         ctx.system(cmd, "installing Claude Code")
         os.environ["PATH"] = str(Path.home() / ".local" / "bin") + os.pathsep + os.environ["PATH"]
+        return
+    if source == "ghcup":
+        # The official installer: ghcup, GHC and cabal (Windows also sets up MSYS2)
+        if shutil.which("ghcup"):
+            ctx.system(["ghcup", "install", "ghc", "recommended", "--set"], "updating GHC")
+            ctx.system(["ghcup", "install", "cabal", "recommended", "--set"], "updating cabal")
+        elif WINDOWS:
+            script = download(ctx, "https://www.haskell.org/ghcup/sh/bootstrap-haskell.ps1",
+                              "bootstrap-haskell.ps1")
+            ctx.system(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                        "-DisableCurl"], "installing ghcup, GHC and cabal")
+        else:
+            # (leaves .bashrc alone: the tracked one already adds ~/.ghcup/bin)
+            env = dict(os.environ, BOOTSTRAP_HASKELL_NONINTERACTIVE="1", BOOTSTRAP_HASKELL_ADJUST_BASHRC="")
+            ctx.system(["sh", "-c", "curl --proto '=https' --tlsv1.2 -sSf https://get-ghcup.haskell.org | sh"],
+                       "installing ghcup, GHC and cabal", env=env)
+        expose_dir(ctx, ghcup_bin())
         return
     if source == "dotnet":
         _, channel, _ = latest["release"]
@@ -432,6 +463,14 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
         return
     staging = staging_dir(ctx, pid)
     unpack(path, staging, command)
+    if release.get("file"):  # the program has another name in the archive
+        hits = sorted((p for p in staging.rglob("*") if p.is_file() and re.search(release["file"], p.name)),
+                      key=lambda p: len(p.parts))
+        if not hits:
+            raise SetupError(f"no file matching {release['file']} in {name}")
+        renamed = hits[0].with_name(command + EXE)
+        hits[0].rename(renamed)
+        os.chmod(renamed, 0o755)
     dest = place(ctx, pid, staging)
     finish(ctx, prog, spec, dest, release.get("bin"))
 
@@ -493,6 +532,96 @@ def install_pkg(ctx: Context, prog: dict, spec: dict) -> None:
     cmd = (["sudo", "pacman", "-S", "--needed", "--noconfirm", name] if manager == "pacman"
            else ["sudo", "apt-get", "install", "-y", name])
     ctx.system(cmd, f"installing {prog['name']}")
+
+
+# Tool used by `via` -> the program id that provides it
+VIA_HOST = {"npm": "node", "uv": "uv", "dotnet": "dotnet", "go": "go", "rustup": "rust",
+            "ghcup": "haskell", "opam": "opam", "cs": "coursier", "luarocks": "luarocks"}
+
+
+def ghcup_bin() -> Path:
+    return Path("C:/ghcup/bin") if WINDOWS else Path.home() / ".ghcup" / "bin"
+
+
+def via_bin(tool: str) -> Path | None:
+    """Where each tool puts the programs it installs (None: already on PATH)."""
+    home = Path.home()
+    if tool == "npm":
+        return None if WINDOWS else home / ".local" / "bin"
+    if tool == "uv":
+        out = run_quiet(["uv", "tool", "dir", "--bin"]).strip().splitlines()
+        return Path(out[-1]) if out else home / ".local" / "bin"
+    if tool == "dotnet":
+        return home / ".dotnet" / "tools"
+    if tool == "go":
+        gobin = run_quiet(["go", "env", "GOBIN"]).strip()
+        return Path(gobin) if gobin else Path(run_quiet(["go", "env", "GOPATH"]).strip() or home / "go") / "bin"
+    if tool == "rustup":
+        return home / ".cargo" / "bin"
+    if tool == "ghcup":
+        return ghcup_bin()
+    if tool == "opam":
+        out = run_quiet(["opam", "var", "bin"]).strip().splitlines()
+        return Path(out[-1]) if out and os.path.isabs(out[-1]) else None
+    if tool == "cs":
+        return (Path(os.environ.get("LOCALAPPDATA", "")) / "Coursier" / "data" / "bin" if WINDOWS
+                else home / ".local" / "share" / "coursier" / "bin")
+    if tool == "luarocks":
+        return (Path(os.environ.get("APPDATA", "")) / "luarocks" / "bin" if WINDOWS
+                else home / ".luarocks" / "bin")
+    return None
+
+
+def expose_dir(ctx: Context, folder: Path | None) -> None:
+    """Puts a tool's own bin folder on PATH (this process, and the user PATH on
+    Windows; .bashrc lists these folders on Linux)."""
+    if not folder:
+        return
+    if str(folder) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+    if WINDOWS:
+        add_user_path(ctx, str(folder))
+
+
+def install_via(ctx: Context, prog: dict, spec: dict) -> None:
+    (tool, packages), = spec["via"].items()
+    packages = packages.split()
+    if not shutil.which(tool):
+        raise SetupError(f"{tool} isn't installed ({VIA_HOST.get(tool, tool)} is needed first)")
+    if tool == "npm":
+        prefix = [] if WINDOWS else ["--prefix", str(ctx.home / ".local")]
+        cmds = [["npm", "install", "-g", *prefix, *packages]]
+    elif tool == "uv":
+        cmds = [["uv", "tool", "install", "--upgrade", p] for p in packages]
+    elif tool == "dotnet":
+        cmds = [["dotnet", "tool", "update", "--global", p] for p in packages]
+    elif tool == "go":
+        cmds = [["go", "install", p] for p in packages]
+    elif tool == "rustup":
+        cmds = [["rustup", "component", "add", *packages]]
+    elif tool == "ghcup":
+        cmds = [["ghcup", "install", p, "recommended", "--set"] for p in packages]
+    elif tool == "opam":
+        cmds = []
+        if "default" not in run_quiet(["opam", "switch", "list", "--short"]).split():
+            # --no-setup: .bashrc (tracked in dotfiles) already runs `opam env`
+            cmds.append(["opam", "init", "--yes", "--no-setup"])
+        cmds.append(["opam", "install", "--yes", *packages])
+    elif tool == "cs":
+        cmds = [["cs", "install", *packages]]
+    elif tool == "luarocks":
+        cmds = [["luarocks", "install", "--local", p] for p in packages]
+    else:
+        raise SetupError(f"unknown install tool {tool!r}")
+    for cmd in cmds:
+        ctx.system(cmd, f"installing with {tool}")
+    expose_dir(ctx, via_bin(tool))
+    path = shutil.which(prog["command"])
+    if path:
+        v = installed_version(path, prog.get("version_args", ["--version"]))
+        print(f"  installed {prog['name']} {version_text(v)}")
+    elif not ctx.test_mode:
+        print(f"  note: {prog['command']} isn't on PATH yet; open a new terminal")
 
 
 def linux_package_manager() -> str | None:

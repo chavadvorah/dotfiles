@@ -1,0 +1,25 @@
+name = "Web (TypeScript)"
+summary = "Vite web app in TypeScript; Vitest tests; Prettier"
+dir = "web"
+tools = ["node"]
+servers = ["ts-ls", "web-ls"]
+generate = ["npm install --save-dev vite typescript vitest prettier"]
+
+gitignore = """
+node_modules/
+dist/
+"""
+
+layout = """
+- `index.html`: the page; `src/main.ts` is its entry point, `src/style.css` its styles
+- `src/{{ident}}.ts`: code with no DOM in it (tested); keep DOM work in main.ts
+- `tests/`: Vitest tests (`*.test.ts`)
+- `package.json`: scripts and dev dependencies; `package-lock.json` pins versions (commit it)
+"""
+
+notes = """
+- `make run` starts Vite's dev server (hot reload); `make` type-checks with tsc and builds into dist/.
+- TypeScript is strict. Prefer plain functions in src/ that tests can call without a browser.
+- Tests use Vitest (`make test`), files `tests/*.test.ts`.
+- Format with Prettier (`make fmt`). Add packages with `npm install <pkg>` (or `--save-dev` for tools).
+"""

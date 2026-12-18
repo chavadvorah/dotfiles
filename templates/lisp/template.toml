@@ -1,0 +1,23 @@
+name = "Common Lisp"
+summary = "Common Lisp with SBCL and ASDF: a system, a test system, and scripts for make"
+tools = ["sbcl"]
+servers = []
+
+gitignore = """
+build/
+*.fasl
+"""
+
+layout = """
+- `{{kebab}}.asd`: the ASDF systems (`{{kebab}}` and `{{kebab}}/tests`)
+- `src/main.lisp`: package `{{kebab}}` with `main`; `tests/tests.lisp`: the checks
+- `scripts/*.lisp`: what `make build/run/test` run with `sbcl --script`
+"""
+
+notes = """
+- ASDF drives everything; a new source file goes into `:components` in {{kebab}}.asd, in load order.
+- `make test` runs `(asdf:test-system "{{kebab}}")`: each `(check form)` in tests/tests.lisp must be true, or the run exits 1.
+- `make` saves a standalone executable to build/{{kebab}}; `make run` loads the system and calls `main`.
+- No package manager is set up; for libraries, install Quicklisp (or ocicl) and add them to `:depends-on`.
+- Standard Lisp style: 2-space body indents, `kebab-case` names, `*earmuffs*` for specials.
+"""

@@ -1,0 +1,33 @@
+name = "C#"
+summary = "C# with the .NET SDK: a solution with a console app and an xUnit test project"
+tools = ["dotnet"]
+servers = ["csharp-ls"]
+generate_first = true
+generate = [
+    "dotnet new sln --name {{Pascal}}",
+    "dotnet new console --name {{Pascal}} --output src/{{Pascal}}",
+    "dotnet new xunit --name {{Pascal}}.Tests --output tests/{{Pascal}}.Tests",
+    "dotnet sln add src/{{Pascal}} tests/{{Pascal}}.Tests",
+    "dotnet add tests/{{Pascal}}.Tests reference src/{{Pascal}}",
+]
+remove = ["tests/{{Pascal}}.Tests/UnitTest1.cs"]
+
+gitignore = """
+bin/
+obj/
+TestResults/
+*.user
+"""
+
+layout = """
+- `{{Pascal}}.sln(x)`: the solution
+- `src/{{Pascal}}/`: the console app (`Program.cs`) and its code (`Greeter.cs`)
+- `tests/{{Pascal}}.Tests/`: xUnit tests
+"""
+
+notes = """
+- Use the dotnet CLI: `dotnet add src/{{Pascal}} package <name>` for NuGet packages; new projects go in src/ or tests/ and into the solution with `dotnet sln add`.
+- Nullable reference types and implicit usings are on (the SDK defaults); keep the build warning-free.
+- Tests use xUnit (`[Fact]`, `[Theory]`); `make test` runs `dotnet test`.
+- `make fmt` runs `dotnet format`.
+"""

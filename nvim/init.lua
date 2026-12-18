@@ -68,6 +68,7 @@ require("lazy").setup({
             "hrsh7th/cmp-buffer",
             "hrsh7th/cmp-path",
             "windwp/nvim-autopairs", -- loaded here to integrate with cmp confirm
+            "neovim/nvim-lspconfig", -- default configs (cmd, filetypes, root) for the servers below
         },
         config = function()
             -- ── nvim-autopairs ────────────────────────────────────────────
@@ -163,6 +164,34 @@ require("lazy").setup({
                 },
             })
             vim.lsp.enable('lua_ls')
+
+            -- Servers for the other workspace languages (`dotfiles new` offers
+            -- to install them). Each uses nvim-lspconfig's defaults and is
+            -- enabled only when its program is installed: server = program
+            local servers = {
+                basedpyright  = "basedpyright-langserver", -- Python types
+                ruff          = "ruff",                    -- Python lint/format
+                ts_ls         = "typescript-language-server",
+                html          = "vscode-html-language-server",
+                cssls         = "vscode-css-language-server",
+                jsonls        = "vscode-json-language-server",
+                csharp_ls     = "csharp-ls",
+                jdtls         = "jdtls",
+                metals        = "metals",
+                rust_analyzer = "rust-analyzer",
+                gopls         = "gopls",
+                hls           = "haskell-language-server-wrapper",
+                ocamllsp      = "ocamllsp",
+                fortls        = "fortls",
+                verible       = "verible-verilog-ls",
+                sqls          = "sqls",
+                lemminx       = "lemminx",
+            }
+            for server, program in pairs(servers) do
+                if vim.fn.executable(program) == 1 then
+                    vim.lsp.enable(server)
+                end
+            end
         end,
     },
 

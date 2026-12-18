@@ -1,0 +1,20 @@
+name = "XML"
+summary = "XML data with an XSD schema (xmllint validates) and an XSLT transform (xsltproc)"
+tools = ["xmllint", "xsltproc"]
+servers = ["lemminx"]
+
+gitignore = """
+build/
+"""
+
+layout = """
+- `data/*.xml`: the documents; `schema/{{ident}}.xsd`: the schema they must match
+- `xslt/to-html.xsl`: an XSLT 1.0 transform; `make` writes `build/example.html` with it
+"""
+
+notes = """
+- `make test` validates every data/*.xml against schema/{{ident}}.xsd with xmllint; keep the schema and the data in step.
+- `make` runs the XSLT (xsltproc, XSLT 1.0 only) into build/.
+- `make fmt` re-indents the XML with `xmllint --format`. Four-space indents in the schema and stylesheet.
+- LemMinX (the XML language server) gives completion and validation in the editor.
+"""

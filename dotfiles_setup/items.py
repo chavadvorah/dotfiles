@@ -27,7 +27,8 @@ class Item:
     status: str = ""
     tone: str = "missing"          # ok | update | missing | error
     checked: bool = False
-    methods: list = field(default_factory=list)
+    methods: list = field(default_factory=list)     # labels shown (winget, npm, ...)
+    method_keys: list = field(default_factory=list)  # build | release | pkg | via
     method: int = 0
     locked: bool = False           # can't be toggled (done, or needed by a build)
     forced: bool = False           # checked because a build needs it
@@ -95,18 +96,32 @@ def where_from(ctx: Context, path: str | None) -> str:
     return f"  ({Path(path).parent})"
 
 
+def method_needs(spec: dict) -> dict:
+    """Program ids each install method needs first: build toolchains, or the
+    tool a `via` install runs (npm, uv, ...)."""
+    needs = {}
+    if "build" in spec:
+        needs["build"] = spec["build"].get("needs", [])
+    if "via" in spec:
+        needs["via"] = [inst.VIA_HOST[t] for t in spec["via"] if t in inst.VIA_HOST]
+    return needs
+
+
 def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
-    methods = [m for m in ("build", "release", "pkg") if m in spec]
-    label = {"pkg": next(iter(k for k in spec["pkg"] if not k.endswith("_override")), "pkg")} \
-        if "pkg" in spec else {}
+    methods = [m for m in ("build", "release", "pkg", "via") if m in spec]
+    label = {}
+    if "pkg" in spec:
+        label["pkg"] = next(iter(k for k in spec["pkg"] if not k.endswith("_override")), "pkg")
+    if "via" in spec:
+        label["via"] = next(iter(spec["via"]))
     item = Item(key=prog["id"], group=prog["group"], label=prog["name"],
-                methods=[label.get(m, m) for m in methods])
-    item.needs = {"build": spec["build"].get("needs", [])} if "build" in spec else {}
+                methods=[label.get(m, m) for m in methods], method_keys=methods)
+    item.needs = method_needs(spec)
     v, latest = info["version"], info["latest"]
     where = where_from(ctx, info["path"])
     if not info["path"]:
         item.status = "not installed" + (f"  → {version_text(latest)}" if latest else "")
-        item.tone, item.checked = "missing", True
+        item.tone, item.checked = "missing", not prog.get("optional")
     elif latest and v and v < latest:
         item.status = f"{version_text(v)} → {version_text(latest)}{where}"
         item.tone = "update"
@@ -126,6 +141,9 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
         notes.append(f"build: compile {what} from github.com/{prog['repo']} (needs {needs})")
     if info["release"] and info["release"][1]:
         notes.append(f"release: {info['release'][1]}")
+    if "via" in spec:
+        (tool, packages), = spec["via"].items()
+        notes.append(f"{tool}: installs {packages}")
     if "replaces" in spec and item.tone == "update":
         old = ", ".join(f"{k} {v}" for k, v in spec["replaces"].items())
         notes.append(f"removes the old install ({old}) once the new one works")
@@ -135,12 +153,18 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
 
     def run(it: Item, c: Context) -> None:
         method = methods[it.method]
+        # An earlier item may have brought it along (LuaRocks comes with Lua on Windows)
+        if not info["path"] and not c.test_mode and shutil.which(prog["command"]):
+            print(f"  already installed ({shutil.which(prog['command'])}), with another item")
+            return
         if method == "release":
             if not info["release"] and not (spec["release"].get("source")):
                 raise SetupError("no release file found for this OS")
             inst.install_release(c, prog, spec, info)
         elif method == "build":
             inst.install_build(c, prog, spec, info)
+        elif method == "via":
+            inst.install_via(c, prog, spec)
         else:
             inst.install_pkg(c, prog, spec)
     item.run = run
@@ -398,7 +422,8 @@ def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: 
     toolchains their builds need), so fewer version checks are made."""
     programs = [(p, p[ctx.os]) for p in catalog.get("program", []) if ctx.os in p]
     if only:
-        needs = {n for p, s in programs if p["id"] in only for n in s.get("build", {}).get("needs", [])}
+        needs = {n for p, s in programs if p["id"] in only
+                 for ids in method_needs(s).values() for n in ids}
         programs = [(p, s) for p, s in programs if p["id"] in only | needs]
     makers = {
         "font": (font_item, ctx, catalog),
@@ -434,27 +459,28 @@ def select_only(items: list[Item], only: set, prefer: str | None) -> None:
     for i in items:
         if i.key not in only:
             continue
-        if prefer and prefer in i.methods:
-            i.method = i.methods.index(prefer)
+        if prefer and prefer in i.method_keys:
+            i.method = i.method_keys.index(prefer)
         if not (i.tone == "ok" and i.locked):
             i.checked = True
             i.default_checked = True
 
 
 def update_deps(items: list[Item]) -> None:
-    """Checks (and locks) the toolchains that the chosen builds need."""
+    """Checks (and locks) what the chosen installs need first: toolchains for
+    builds, and npm/uv/... for `via` installs."""
     needed: dict[str, list[str]] = {}
     for i in items:
-        if i.checked and not i.forced and i.methods and i.methods[i.method] == "build":
-            for n in i.needs.get("build", []):
+        if i.checked and i.method_keys:
+            for n in i.needs.get(i.method_keys[i.method], []):
                 needed.setdefault(n, []).append(i.label)
     for i in items:
         if i.forced and i.key not in needed:
             i.forced = i.locked = False
             i.checked, i.note = i.default_checked, i.base_note
-        if i.key in needed and i.tone != "ok":
+        if i.key in needed and i.tone == "missing":  # (installed but old is fine)
             i.forced = i.locked = i.checked = True
-            i.note = "Needed to build " + ", ".join(needed[i.key])
+            i.note = "Needed to install " + ", ".join(needed[i.key])
 
 
 def print_table(items: list[Item]) -> None:

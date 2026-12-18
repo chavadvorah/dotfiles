@@ -1,0 +1,21 @@
+name = "Haskell"
+summary = "Haskell with GHC and cabal (via ghcup): library, executable, test suite"
+tools = ["haskell"]
+servers = ["hls"]
+
+gitignore = """
+dist-newstyle/
+"""
+
+layout = """
+- `src/{{Pascal}}.hs`: the library module; `app/Main.hs`: the program
+- `test/Main.hs`: the test suite (exits non-zero on a failure)
+- `{{kebab}}.cabal`: the package: library, executable and test suite, and their dependencies
+"""
+
+notes = """
+- cabal builds everything: `make` = `cabal build`, `make run` = `cabal run {{kebab}}`, `make test` = `cabal test`.
+- GHC2021 language, `-Wall`; keep it warning-free. Code goes in the library (src/), app/Main.hs stays thin.
+- Dependencies go in `build-depends` in {{kebab}}.cabal (run `cabal update` once first).
+- No formatter set up (ormolu or fourmolu are common).
+"""

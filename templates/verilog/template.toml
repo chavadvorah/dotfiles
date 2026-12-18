@@ -1,0 +1,22 @@
+name = "Verilog"
+summary = "Verilog with Icarus Verilog (simulation), a self-checking testbench, Verilator lint"
+tools = ["iverilog"]
+tools_linux = ["verilator"]
+servers = ["verible"]
+
+gitignore = """
+build/
+*.vcd
+"""
+
+layout = """
+- `src/*.v`: the design (`{{ident}}.v`, a 4-bit counter to start from)
+- `tests/tb_{{ident}}.v`: a self-checking testbench (`$fatal` on a mismatch); it also writes build/tb_{{ident}}.vcd for GTKWave
+"""
+
+notes = """
+- `make` compiles design + testbench with `iverilog -g2012`; `make test` runs the simulation (vvp) and fails on `$fatal`.
+- `make lint` runs Verilator's linter (Linux); keep it clean. `make fmt` uses verible-verilog-format.
+- Synthesizable code in src/: nonblocking `<=` in clocked blocks, blocking `=` in combinational ones, no delays.
+- Testbenches check results themselves (`if (...) $fatal(1, ...)`) rather than relying on reading waveforms.
+"""

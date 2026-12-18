@@ -1,0 +1,23 @@
+name = "Node (JavaScript)"
+summary = "Node.js program in JavaScript (ES modules); node:test; Prettier"
+dir = "node"
+tools = ["node"]
+servers = ["ts-ls"]
+generate = ["npm install --save-dev prettier"]
+
+gitignore = """
+node_modules/
+"""
+
+layout = """
+- `src/index.js`: the program; `src/{{ident}}.js`: the code it uses
+- `test/`: tests for Node's built-in runner (`*.test.js`)
+- `package.json`: scripts and dev dependencies; `package-lock.json` pins versions (commit it)
+"""
+
+notes = """
+- ES modules (`"type": "module"`); imports include the `.js` extension.
+- Tests use Node's built-in `node:test` and `node:assert` (`make test` runs `node --test`); no test framework to install.
+- `make` only syntax-checks (`node --check`); there is no build step.
+- Format with Prettier (`make fmt`). Add packages with `npm install <pkg>`.
+"""

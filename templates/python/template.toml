@@ -1,0 +1,27 @@
+name = "Python"
+summary = "Python with uv (pyproject, .venv, lockfile), pytest, ruff"
+tools = ["uv"]
+servers = ["basedpyright", "ruff"]
+generate = ["uv sync"]
+
+gitignore = """
+.venv/
+__pycache__/
+*.pyc
+dist/
+.pytest_cache/
+.ruff_cache/
+"""
+
+layout = """
+- `src/{{ident}}/`: the package (`__init__.py` has `main()`, the `{{kebab}}` command)
+- `tests/`: pytest tests (`test_*.py`)
+- `pyproject.toml`: metadata, dependencies, ruff and pytest settings; `uv.lock` pins versions (commit it)
+"""
+
+notes = """
+- uv manages the virtualenv (.venv) and Python itself: `uv add <pkg>` adds a dependency, `uv add --dev <pkg>` a dev one; `uv run <cmd>` runs inside the venv. Don't use pip directly.
+- Tests use pytest (`make test`); put them in tests/ as `test_*.py`.
+- Lint and format with ruff (`make fmt` formats and applies safe fixes; `make` also runs `ruff check`). Line length 100.
+- Type hints on public functions; basedpyright checks them in the editor.
+"""

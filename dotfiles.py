@@ -449,6 +449,26 @@ def cmd_setup(root: Path, args) -> int:
                      prefer=getattr(args, "prefer", None))
 
 
+def cmd_new(root: Path, args) -> int:
+    from dotfiles_setup import Context, run_setup
+    from dotfiles_setup.workspace import LANGUAGES, new_workspace
+    if args.list_languages:
+        for key, label, group in LANGUAGES:
+            print(f"  {key:<8} {label:<24} {group}")
+        return 0
+    if not args.name:
+        sys.exit("Give the workspace a name: dotfiles new <name> [--lang cpp,python]")
+    with open(root / "programs.toml", "rb") as f:
+        catalog = tomllib.load(f)
+    values = placeholders()
+    ctx = Context(values, os_key())
+
+    def run_tools(only: set, assume_yes: bool) -> int:
+        return run_setup(ctx, catalog, git_identity_file(), setup_git_identity,
+                         assume_yes=assume_yes, list_only=False, only=only)
+    return new_workspace(root, catalog, os_key(), Path(values["HOME"]), args, run_tools)
+
+
 def cmd_git_identity(root: Path, args) -> int:
     setup_git_identity(dry_run=False)
     return 0
@@ -570,8 +590,19 @@ def main() -> int:
     p.add_argument("--list", action="store_true", help="only show what's installed and what's missing")
     p.add_argument("--only", default="", metavar="IDS",
                    help="comma-separated items to show/install, e.g. git,gh,gh-login")
-    p.add_argument("--prefer", choices=["build", "release", "pkg"],
+    p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],
                    help="install method to pick where a program offers it")
+    p = sub.add_parser("new", help="create a coding workspace (folders, Makefile, tools, git)")
+    p.add_argument("name", nargs="?", help="workspace name, also its folder name")
+    p.add_argument("--lang", metavar="LANGS",
+                   help="comma-separated languages (skips the picker), e.g. cpp,python")
+    p.add_argument("--dir", help="parent folder (default: ~/dev)")
+    p.add_argument("--no-tools", action="store_true", help="don't offer to install missing tools")
+    p.add_argument("--github", choices=["no", "private", "public"],
+                   help="create a GitHub repo and push (default: ask)")
+    p.add_argument("-y", "--yes", action="store_true",
+                   help="install missing tools without the checklist; don't ask about GitHub")
+    p.add_argument("--list-languages", action="store_true", help="list the languages and stop")
     sub.add_parser("git-identity", help="set the git name and email for this machine")
     sub.add_parser("build", help="build the standalone binary for this OS into bin/")
     p = sub.add_parser("release", help="upload bin/'s binaries to a new GitHub Release")
@@ -583,7 +614,7 @@ def main() -> int:
     args = parser.parse_args()
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
-                "install": cmd_install, "setup": cmd_setup,
+                "install": cmd_install, "setup": cmd_setup, "new": cmd_new,
                 "git-identity": cmd_git_identity, "build": cmd_build,
                 "release": cmd_release, "bootstrap": cmd_bootstrap}
     root = repo_root()

@@ -1,0 +1,25 @@
+name = "Web (JavaScript)"
+summary = "Vite web app in JavaScript; Vitest tests; Prettier"
+dir = "web"
+tools = ["node"]
+servers = ["ts-ls", "web-ls"]
+generate = ["npm install --save-dev vite vitest prettier"]
+
+gitignore = """
+node_modules/
+dist/
+"""
+
+layout = """
+- `index.html`: the page; `src/main.js` is its entry point, `src/style.css` its styles
+- `src/{{ident}}.js`: code with no DOM in it (tested); keep DOM work in main.js
+- `tests/`: Vitest tests (`*.test.js`)
+- `package.json`: scripts and dev dependencies; `package-lock.json` pins versions (commit it)
+"""
+
+notes = """
+- `make run` starts Vite's dev server (hot reload); `make` builds into dist/.
+- ES modules throughout. Prefer plain functions in src/ that tests can call without a browser.
+- Tests use Vitest (`make test`), files `tests/*.test.js`.
+- Format with Prettier (`make fmt`). Add packages with `npm install <pkg>` (or `--save-dev` for tools).
+"""

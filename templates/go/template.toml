@@ -1,0 +1,20 @@
+name = "Go"
+summary = "Go module; go test; gofmt"
+tools = ["go"]
+servers = ["gopls"]
+generate = ["go mod init {{ident}}"]
+
+gitignore = """
+build/
+"""
+
+layout = """
+- `main.go`: the program; `greet.go`: the code it uses; `*_test.go`: tests next to the code
+- `go.mod`: the module (`{{ident}}`) and its dependencies
+"""
+
+notes = """
+- Standard Go layout and tooling: `go get <module>` adds a dependency, `go test ./...` tests (`make test`), gofmt formats (`make fmt`).
+- `make` builds `build/{{ident}}`; `make run` uses `go run .`.
+- Table-driven tests in `*_test.go` files beside the code.
+"""

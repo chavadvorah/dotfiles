@@ -1,0 +1,23 @@
+name = "Pascal"
+summary = "Free Pascal (objfpc mode): a program, a unit, and a test program"
+tools = ["fpc"]
+servers = []
+
+gitignore = """
+build/
+*.o
+*.ppu
+"""
+
+layout = """
+- `src/{{ident}}.pas`: the program; `src/{{ident}}lib.pas`: unit `{{ident}}lib` (the code)
+- `tests/test_{{ident}}.pas`: a test program (`Check` counts failures; exits 1 if any)
+- `build/`: executables; `build/units/`: compiled units
+"""
+
+notes = """
+- Free Pascal in `{$mode objfpc}{$H+}` (classes, long strings); every file starts with that line.
+- Code goes in units under src/ (unit name = file name); the program only calls them.
+- `make` compiles with `fpc -Fusrc -FUbuild/units -FEbuild`; `make test` compiles and runs tests/test_{{ident}}.pas.
+- No formatter set up (ptop comes with FPC if you want one); 2-space indents, `PascalCase` names.
+"""
