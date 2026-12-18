@@ -38,7 +38,8 @@ from pathlib import Path
 # ─── Locations ──────────────────────────────────────────────────────────────
 
 FROZEN = getattr(sys, "frozen", False)
-DEFAULT_CLONE = Path.home() / "dotfiles"
+# (test mode: inside the DOTFILES_HOME sandbox, like everything else)
+DEFAULT_CLONE = Path(os.environ.get("DOTFILES_HOME") or Path.home()) / "dotfiles"
 
 
 def repo_root() -> Path | None:
@@ -449,6 +450,14 @@ def cmd_setup(root: Path, args) -> int:
                      prefer=getattr(args, "prefer", None))
 
 
+def cmd_update(root: Path, args) -> int:
+    from dotfiles_setup import Context
+    from dotfiles_setup.update import run_update
+    with open(root / "programs.toml", "rb") as f:
+        catalog = tomllib.load(f)
+    return run_update(Context(placeholders(), os_key()), catalog, assume_yes=args.yes, list_only=args.list)
+
+
 def cmd_new(root: Path, args) -> int:
     from dotfiles_setup import Context, run_setup
     from dotfiles_setup.workspace import LANGUAGES, new_workspace
@@ -590,8 +599,11 @@ def main() -> int:
     p.add_argument("--list", action="store_true", help="only show what's installed and what's missing")
     p.add_argument("--only", default="", metavar="IDS",
                    help="comma-separated items to show/install, e.g. git,gh,gh-login")
-    p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],
+    p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],  # pkg: winget/pacman/aur/apt
                    help="install method to pick where a program offers it")
+    p = sub.add_parser("update", help="update installed programs, packages and plugins to the newest")
+    p.add_argument("-y", "--yes", action="store_true", help="update everything listed, without the checklist")
+    p.add_argument("--list", action="store_true", help="only show what would be updated")
     p = sub.add_parser("new", help="create a coding workspace (folders, Makefile, tools, git)")
     p.add_argument("name", nargs="?", help="workspace name, also its folder name")
     p.add_argument("--lang", metavar="LANGS",
@@ -614,7 +626,7 @@ def main() -> int:
     args = parser.parse_args()
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
-                "install": cmd_install, "setup": cmd_setup, "new": cmd_new,
+                "install": cmd_install, "setup": cmd_setup, "update": cmd_update, "new": cmd_new,
                 "git-identity": cmd_git_identity, "build": cmd_build,
                 "release": cmd_release, "bootstrap": cmd_bootstrap}
     root = repo_root()

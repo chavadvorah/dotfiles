@@ -66,7 +66,12 @@ def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
         path = shutil.which(prog["command"])
         if path:
             info["path"] = path
-            info["version"] = inst.installed_version(path, prog.get("version_args", ["--version"]))
+            out = inst.run_quiet([path, *prog.get("version_args", ["--version"])])
+            if "error while loading shared libraries" in out:
+                # (yay after a pacman upgrade: built against the old libalpm)
+                info["broken"] = out.strip().splitlines()[-1][:80]
+            else:
+                info["version"] = inst.version_tuple(out)
     try:
         release = spec.get("release") or {}
         if release.get("source"):
@@ -97,29 +102,44 @@ def where_from(ctx: Context, path: str | None) -> str:
 
 
 def method_needs(spec: dict) -> dict:
-    """Program ids each install method needs first: build toolchains, or the
-    tool a `via` install runs (npm, uv, ...)."""
+    """Program ids each install method needs first: build toolchains, the
+    tool a `via` install runs (npm, uv, ...), yay for AUR packages."""
     needs = {}
     if "build" in spec:
         needs["build"] = spec["build"].get("needs", [])
+    if (spec.get("release") or {}).get("needs"):
+        needs["release"] = spec["release"]["needs"]
     if "via" in spec:
         needs["via"] = [inst.VIA_HOST[t] for t in spec["via"] if t in inst.VIA_HOST]
+    if inst.pkg_manager(spec) == "aur":
+        needs["pkg"] = ["yay"]
     return needs
 
 
+def program_methods(spec: dict) -> list[str]:
+    """Install methods available on this machine (no `pkg` when this
+    machine's package manager has no package for it)."""
+    return [m for m in ("build", "release", "pkg", "via")
+            if m in spec and (m != "pkg" or inst.pkg_manager(spec))]
+
+
 def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
-    methods = [m for m in ("build", "release", "pkg", "via") if m in spec]
-    label = {}
-    if "pkg" in spec:
-        label["pkg"] = next(iter(k for k in spec["pkg"] if not k.endswith("_override")), "pkg")
+    methods = program_methods(spec)
+    label = {"pkg": inst.pkg_manager(spec)}
     if "via" in spec:
         label["via"] = next(iter(spec["via"]))
     item = Item(key=prog["id"], group=prog["group"], label=prog["name"],
-                methods=[label.get(m, m) for m in methods], method_keys=methods)
+                methods=[label.get(m) or m for m in methods], method_keys=methods)
+    # Arch: its packages (official or AUR) are current, and `yay -Syu` keeps them so
+    if label["pkg"] in ("pacman", "aur"):
+        item.method = methods.index("pkg")
     item.needs = method_needs(spec)
     v, latest = info["version"], info["latest"]
     where = where_from(ctx, info["path"])
-    if not info["path"]:
+    if info.get("broken"):
+        item.status = "installed, but won't start: reinstall"
+        item.tone, item.checked = "missing", True
+    elif not info["path"]:
         item.status = "not installed" + (f"  → {version_text(latest)}" if latest else "")
         item.tone, item.checked = "missing", not prog.get("optional")
     elif latest and v and v < latest:
@@ -144,15 +164,16 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     if "via" in spec:
         (tool, packages), = spec["via"].items()
         notes.append(f"{tool}: installs {packages}")
-    if "replaces" in spec and item.tone == "update":
-        old = ", ".join(f"{k} {v}" for k, v in spec["replaces"].items())
-        notes.append(f"removes the old install ({old}) once the new one works")
+    if item.tone == "update":
+        notes.append("removes the older copy once the new one works")
     if info["error"]:
         notes.append(f"version check failed: {info['error']}")
+    if info.get("broken"):
+        notes.insert(0, f"it fails with: {info['broken']}")
     item.note = " · ".join(notes)
 
     def run(it: Item, c: Context) -> None:
-        method = methods[it.method]
+        method = it.method_keys[it.method]
         # An earlier item may have brought it along (LuaRocks comes with Lua on Windows)
         if not info["path"] and not c.test_mode and shutil.which(prog["command"]):
             print(f"  already installed ({shutil.which(prog['command'])}), with another item")
@@ -165,8 +186,14 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
             inst.install_build(c, prog, spec, info)
         elif method == "via":
             inst.install_via(c, prog, spec)
+        elif method == "nvm":
+            inst.update_with_nvm(c, prog, spec)
+        elif method == "upgrade":  # its package manager updates it where it is
+            inst.install_pkg(c, prog, spec, upgrade=True)
         else:
             inst.install_pkg(c, prog, spec)
+            if info["path"]:  # it was somewhere else before (a file in ~/.local/bin, say)
+                inst.remove_old_copies(c, prog, spec)
     item.run = run
     return item
 
@@ -416,11 +443,22 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
 
 # ─── Assembling and running ─────────────────────────────────────────────────
 
+def catalog_programs(ctx: Context, catalog: dict) -> list[tuple[dict, dict]]:
+    """(program, this OS's spec) for programs offered on this machine."""
+    out = []
+    for p in catalog.get("program", []):
+        spec = p.get(ctx.os)
+        if spec is None or (p.get("only_with") and not shutil.which(p["only_with"])):
+            continue
+        if program_methods(spec):
+            out.append((p, spec))
+    return out
+
 def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable,
                 only: set | None = None) -> list[Item]:
     """All checklist items, or with `only`, just those keys (plus the
     toolchains their builds need), so fewer version checks are made."""
-    programs = [(p, p[ctx.os]) for p in catalog.get("program", []) if ctx.os in p]
+    programs = catalog_programs(ctx, catalog)
     if only:
         needs = {n for p, s in programs if p["id"] in only
                  for ids in method_needs(s).values() for n in ids}
@@ -458,6 +496,9 @@ def select_only(items: list[Item], only: set, prefer: str | None) -> None:
     its install method when it has that one (e.g. release, for a quick start)."""
     for i in items:
         if i.key not in only:
+            # (a toolchain listed only because one method could need it:
+            # update_deps checks it if the chosen method really does)
+            i.checked = i.default_checked = False
             continue
         if prefer and prefer in i.method_keys:
             i.method = i.method_keys.index(prefer)
@@ -513,6 +554,7 @@ def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Ca
               prefer: str | None = None) -> int:
     print("Checking what's installed and the latest versions ...", flush=True)
     inst.add_user_bin_to_path(ctx)
+    inst.refresh_path_from_registry()  # (a terminal opened before the last install)
     items = build_items(ctx, catalog, identity_file, set_identity, only)
     if only:
         unknown = only - {i.key for i in items}
@@ -520,17 +562,22 @@ def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Ca
             print(f"  (not on this OS's checklist: {', '.join(sorted(unknown))})")
         select_only(items, only, prefer)
     update_deps(items)
-    title = "dotfiles setup" + (f"  (test mode: {ctx.home})" if ctx.test_mode else "")
+    return run_items(ctx, items, "dotfiles setup", assume_yes, list_only)
+
+
+def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, list_only: bool) -> int:
+    ctx.assume_yes = assume_yes
+    title += f"  (test mode: {ctx.home})" if ctx.test_mode else ""
     if list_only:
         print_table(items)
         return 0
     if not assume_yes:
         if not stdin_is_terminal():
             print_table(items)
-            print("\nRun setup in a terminal to choose, or pass --yes to run the checked items.")
+            print("\nRun this in a terminal to choose, or pass --yes to run the checked items.")
             return 1
         if not checklist(items, title, on_change=update_deps):
-            print("Setup cancelled; nothing was changed.")
+            print("Cancelled; nothing was changed.")
             return 1
     chosen = [i for i in items if i.checked]
     if not chosen:
@@ -548,6 +595,8 @@ def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Ca
             print(f"  failed: {e}")
             results.append((i, f"failed: {e}"))
     admin_ok = inst.run_admin_batch(ctx)
+    if admin_ok:
+        inst.prune_user_path(ctx)
 
     print("\nSummary")
     for i, outcome in results:

@@ -38,7 +38,10 @@ export GALLIUM_DRIVER=d3d12
 export LIBVA_DRIVER_NAME=d3d12
 export JAVA_HOME="/usr/lib/jvm/default/"
 export VCPKG_ROOT="$HOME/dev/vcpkg/"
-export PATH="$PATH:$HOME/.dotnet/tools:$JAVA_HOME/bin:$HOME/.yarn/bin:$HOME/node_modules/.bin/:$HOME/.local/bin/:$VCPKG_ROOT"
+export PATH="$PATH:$HOME/.dotnet/tools:$JAVA_HOME/bin:$HOME/.yarn/bin:$HOME/node_modules/.bin/:$VCPKG_ROOT"
+# ~/.local/bin first: programs `dotfiles setup` installs there (newest from
+# upstream) win over older system packages of the same name
+[[ ":$PATH:" != *":$HOME/.local/bin:"* ]] && PATH="$HOME/.local/bin:$PATH"
 
 # Language toolchains' own bin folders (installed by `dotfiles setup` / `dotfiles new`)
 for d in "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.ghcup/bin" \

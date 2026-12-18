@@ -71,9 +71,10 @@ move into this machine's `~/.config/git/config` (see Git identity below).
 Then `install` opens the **setup checklist** (below). `install --no-setup`
 skips it.
 
-The Linux binary was built on Arch (glibc 2.42) and won't start on distros
-with an older glibc (e.g. Ubuntu 24.04). Use `python3 dotfiles.py install`
-there, or rebuild the binary on that machine (below).
+The Linux binary is built on Debian 13 (glibc 2.41): it runs there, on Arch
+and on anything newer, but not on older distros (Ubuntu 24.04, Debian 12).
+Use `python3 dotfiles.py install` there, or rebuild the binary on that
+machine (below).
 
 ## Setup checklist
 
@@ -108,9 +109,54 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.
 
+- **Linux:** on Arch a program's package is the default (pacman, or the AUR
+  through yay when it isn't in the official repos; setup offers yay itself).
+  On Debian/Ubuntu, apt's versions are often a year or two old, so programs
+  with a release or build default to those. `.bashrc` puts `~/.local/bin`
+  first on PATH, so what setup installs there wins over system packages.
+
 **Test mode:** set `DOTFILES_HOME` to an empty folder and everything (configs
 and programs) goes inside it; package managers, the registry and admin steps
 are only printed.
+
+## Updating
+
+```
+python dotfiles.py update          # checklist of everything that has something newer
+python dotfiles.py update --list   # just print it
+python dotfiles.py update --yes    # update everything listed, no checklist
+```
+
+It lists only installed programs with a newer version, all checked, plus:
+- **System packages** (Linux): `yay -Syu` (or `pacman -Syu`) on Arch, `apt
+  upgrade` on Debian. Programs from pacman or apt are updated by this one
+  item, since Arch only supports whole-system upgrades.
+- **Packages and plugins:** npm global packages, uv tools, .NET tools,
+  `go install`ed programs, `rustup update`, ghcup, opam, Coursier, LuaRocks;
+  Neovim plugins (`:Lazy update`, which rewrites lazy-lock.json: `save` it
+  afterwards); Claude Code and its plugins.
+
+How a program is updated depends on where it came from:
+- **dotfiles' own copy:** reinstalled the same way (build or release).
+- **winget, Chocolatey, a plain file** (uv's installer, ...): the newest
+  upstream copy goes into the dotfiles folder, then the old copy is removed
+  (winget/Chocolatey uninstall, in the one admin prompt; files deleted).
+  Programs with no upstream download (gawk, ...) are upgraded in place by
+  their package manager instead.
+- **Node under nvm:** `nvm install lts` + `nvm use lts`; other Node installs
+  (winget's) are removed.
+- **Fix-ups:** Git: `CLAUDE_CODE_GIT_BASH_PATH` points Claude Code at the new
+  Git Bash. PowerShell: Windows Terminal's PowerShell profile runs `pwsh.exe`
+  from PATH, and the old PowerShell is uninstalled last (it may be running
+  the update; files in use go at the next restart). .NET: Visual Studio's own
+  .NET stays in Program Files but comes off PATH; the new one brings every
+  runtime the old one had, so older projects still run.
+- A program that's installed but won't start (yay after a pacman upgrade)
+  is offered for reinstalling.
+
+Run it from a plain terminal, not from inside Claude Code: moving Git
+changes the Git Bash that Claude Code runs commands in. Restart Claude Code
+afterwards.
 
 ### Git identity
 
@@ -176,9 +222,14 @@ Release files. After changing `dotfiles.py`, `dotfiles_setup/` or
 
 ```
 python dotfiles.py build                # Windows -> bin/dotfiles-windows-x64.exe
-wsl -- python3 dotfiles.py build        # Linux   -> bin/dotfiles-linux-x64
+wsl -d Debian -- python3 dotfiles.py build   # Linux -> bin/dotfiles-linux-x64
 python dotfiles.py release              # new release vYYYY.MM.DD with both
 ```
+
+Build the Linux binary on the *oldest* distro it should run on (Debian
+here): it only starts where glibc is at least as new as where it was built.
+A binary built on Arch fails on Debian. Debian needs `python3-venv` and
+`binutils` for the build.
 
 `build` stores the repo's `origin` URL in the binary (that's what bootstrap
 clones) and packs in `programs.toml`. `release` needs `gh`, signed in, and

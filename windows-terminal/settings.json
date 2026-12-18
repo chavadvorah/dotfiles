@@ -4,16 +4,16 @@
     "actions": [],
     "copyFormatting": "none",
     "copyOnSelect": false,
-    "defaultProfile": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+    "defaultProfile": "{7b3a4c2e-9d1f-4e6b-8a5c-2f0e1d3c4b5a}",
     "keybindings":
     [
         {
-            "id": "Terminal.CopyToClipboard",
-            "keys": "ctrl+shift+c"
-        },
-        {
             "id": "User.sendInput.817164EE",
             "keys": "ctrl+backspace"
+        },
+        {
+            "id": "Terminal.CopyToClipboard",
+            "keys": "ctrl+shift+c"
         },
         {
             "id": "Terminal.PasteFromClipboard",
@@ -56,9 +56,16 @@
                 "name": "Command Prompt"
             },
             {
-                "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+                "commandline": "pwsh.exe",
+                "guid": "{7b3a4c2e-9d1f-4e6b-8a5c-2f0e1d3c4b5a}",
                 "hidden": false,
-                "name": "PowerShell 7",
+                "icon": "ms-appx:///ProfileIcons/pwsh.png",
+                "name": "PowerShell 7"
+            },
+            {
+                "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
+                "hidden": true,
+                "name": "PowerShell 7 (Program Files)",
                 "source": "Windows.Terminal.PowershellCore"
             },
             {
@@ -76,6 +83,12 @@
                 "icon": "ms-appx:///ProfileIcons/vs-powershell.png",
                 "name": "Developer PowerShell for VS 18",
                 "startingDirectory": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community"
+            },
+            {
+                "guid": "{6f523d12-fdc2-5cc8-b2f3-6cd9a95652ee}",
+                "hidden": false,
+                "name": "Debian",
+                "source": "Microsoft.WSL"
             }
         ]
     },

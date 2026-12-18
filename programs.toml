@@ -15,17 +15,26 @@
 #   tag      regex for which release tags count (prereleases included)
 #   detect   how to tell it's installed when there's no command on PATH:
 #            "file:<path>", "vswhere" (VS Build Tools), "appx:<package>"
-#   pkg      package manager ids: winget, choco (Windows, admin), pacman, apt
+#   pkg      package manager ids: winget, choco (Windows, admin), pacman, aur
+#            (Arch, through yay, when it isn't in the official repos), apt
+#            (Debian/Ubuntu). On Arch the package is the default method.
 #   via      install with another tool: { npm | uv | dotnet | go | rustup |
 #            ghcup | opam | cs | luarocks = "package(s)" } (that tool is
 #            checked too when it's missing)
-#   replaces winget / choco ids of an older install to remove once the new one
-#            works (otherwise the old one would stay first on PATH)
+#   replaces winget / choco ids an older install may have (an id ending in *
+#            matches every id that starts with the rest). Whatever older copy
+#            is on PATH (winget, Chocolatey, a file in ~/.local/bin) is removed
+#            once the new one works; these ids help find which package it is.
 #
 # Release options: bin (see below), file = regex for the program inside the
-# archive when it isn't named like `command` (renamed to it).
+# archive when it isn't named like `command` (renamed to it), needs = program
+# ids it needs first.
 # optional = true: offered but not checked by default (language toolchains and
 # servers; `dotfiles new` checks the ones a workspace needs).
+# only_with = "command": offered only on machines that have that command
+# (yay: only where there's pacman).
+# companions = other commands that come with it and go when an old copy is
+# removed (uv: uvx, uvw).
 #
 # command = executable that shows the program is installed (`command --version`
 # gives its version unless version_args says otherwise). Release and build
@@ -78,6 +87,15 @@ release = { asset = 'ninja-linux\.zip$' }
 pkg = { pacman = "ninja", apt = "ninja-build" }
 
 [[program]]
+id = "yay"
+name = "yay (AUR helper)"
+group = "Build tools"
+command = "yay"
+only_with = "pacman"
+[program.linux]
+release = { source = "yay", needs = ["cc", "git"] }
+
+[[program]]
 id = "rust"
 name = "Rust (rustup)"
 group = "Build tools"
@@ -107,6 +125,7 @@ group = "Build tools"
 command = "node"
 [program.windows]
 release = { source = "node" }
+replaces = { winget = "OpenJS.NodeJS*" }
 [program.linux]
 release = { source = "node" }
 pkg = { pacman = "nodejs-lts-jod", apt = "nodejs" }
@@ -120,6 +139,7 @@ command = "dotnet"
 release = { source = "dotnet" }
 [program.linux]
 release = { source = "dotnet" }
+pkg = { pacman = "dotnet-sdk" }
 
 # ─── Editor, shell and terminal ─────────────────────────────────────────────
 
@@ -170,6 +190,7 @@ release = { asset = 'PowerShell-[\d.]+-win-x64\.zip$' }
 replaces = { winget = "Microsoft.PowerShell" }
 [program.linux]
 release = { asset = 'powershell-[\d.]+-linux-x64\.tar\.gz$' }
+pkg = { aur = "powershell-bin" }
 
 [[program]]
 id = "oh-my-posh"
@@ -184,6 +205,7 @@ replaces = { winget = "JanDeDobbeleer.OhMyPosh" }
 [program.linux]
 release = { asset = 'posh-linux-amd64$' }
 build = { needs = ["go"], steps = ["cd src && go build -o {dest}/oh-my-posh{exe} ."] }
+pkg = { aur = "oh-my-posh-bin" }
 
 [[program]]
 id = "terminal"
@@ -440,6 +462,7 @@ name = "uv (Python)"
 group = "Languages"
 optional = true
 command = "uv"
+companions = ["uvx", "uvw"]
 repo = "astral-sh/uv"
 [program.windows]
 release = { asset = 'uv-x86_64-pc-windows-msvc\.zip$' }
@@ -482,6 +505,7 @@ repo = "VirtusLab/scala-cli"
 release = { asset = 'scala-cli-x86_64-pc-win32\.zip$', file = '^scala-cli.*\.exe$' }
 [program.linux]
 release = { asset = 'scala-cli-x86_64-pc-linux\.gz$' }
+pkg = { aur = "scala-cli" }
 
 [[program]]
 id = "coursier"
@@ -495,6 +519,7 @@ repo = "coursier/coursier"
 release = { asset = 'cs-x86_64-pc-win32\.zip$', file = '^cs-.*\.exe$' }
 [program.linux]
 release = { asset = 'cs-x86_64-pc-linux\.gz$' }
+pkg = { aur = "coursier-bin" }
 
 [[program]]
 id = "sbcl"
@@ -584,6 +609,7 @@ repo = "fortran-lang/fpm"
 release = { asset = 'fpm-[\d.]+-windows-x86_64-gcc-\d+\.exe$' }
 [program.linux]
 release = { asset = 'fpm-[\d.]+-linux-x86_64-gcc-\d+$' }
+pkg = { aur = "fortran-fpm-bin" }
 
 [[program]]
 id = "fpc"
@@ -741,6 +767,7 @@ version_args = ["--help"]
 release = { source = "jdtls", bin = "bin" }
 [program.linux]
 release = { source = "jdtls", bin = "bin" }
+pkg = { aur = "jdtls" }
 
 [[program]]
 id = "metals"
@@ -821,6 +848,7 @@ repo = "chipsalliance/verible"
 release = { asset = 'verible-.*-win64\.zip$' }
 [program.linux]
 release = { asset = 'verible-.*-linux-static-x86_64\.tar\.gz$' }
+pkg = { aur = "verible-bin" }
 
 [[program]]
 id = "sqls"
@@ -846,6 +874,7 @@ repo = "redhat-developer/vscode-xml"
 release = { asset = 'lemminx-win32\.zip$', file = '^lemminx.*\.exe$' }
 [program.linux]
 release = { asset = 'lemminx-linux-x86_64\.zip$', file = '^lemminx-linux' }
+pkg = { aur = "lemminx" }
 
 # ─── Claude Code ────────────────────────────────────────────────────────────
 
