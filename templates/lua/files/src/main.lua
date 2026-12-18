@@ -1,6 +1,6 @@
 -- Finds modules in src/ when run from the project folder (make run)
 package.path = "src/?.lua;" .. package.path
 
-local {{ident}} = require("{{ident}}")
+local lib = require("{{ident}}")
 
-print({{ident}}.greet("{{name}}"))
+print(lib.greet("{{name}}"))
