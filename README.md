@@ -94,11 +94,13 @@ system settings (long paths, Explorer, Developer Mode, WSL).
 - Marks: `[+]` install, `[↑]` upgrade (or reinstall a broken one), `[✓]`
   installed, kept, `[✗]` remove (red), `[ ]` nothing. Missing things start
   at `[+]`, except language toolchains and servers; outdated ones at `[✓]`.
-- Keys: ↑/↓ or j/k move, Space cycles an item's marks (remove always last),
-  ←/→ or h/l change how a program is installed (**build** from the latest git
-  tag, download the **release**, the package manager, or another tool such
-  as npm, uv, dotnet, go, rustup, ghcup, opam, cs or luarocks), `a`/`n` all
-  or no installs and upgrades, Enter runs, q quits. Pasted text is ignored.
+- Keys: ↑/↓ or j/k move, Space or Enter cycles an item's marks (remove
+  always last), ←/→ or h/l change how a program is installed (**build** from
+  the latest git tag, download the **release**, the package manager, or
+  another tool such as npm, uv, dotnet, go, rustup, ghcup, opam, cs or
+  luarocks), `a`/`n` all or no installs and upgrades, q quits. The
+  **Continue** row after the last item runs it all and shows what it will do
+  ("2 to install · 1 to remove"). Pasted text is ignored.
 - Removing goes through what installed it: dotfiles' own copies are deleted
   with their PATH entries and links; winget and Chocolatey uninstall in the
   admin prompt; pacman, apt, npm, uv, ... their own uninstall. Sign-ins sign

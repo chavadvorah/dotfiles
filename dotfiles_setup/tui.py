@@ -1,8 +1,9 @@
 """A small full-screen checklist for the terminal (no extra libraries).
 
-Keys: Up/Down or j/k move, Space cycles the item's marks (+ ↑ ✓ ✗), Left/Right
-or h/l change the source (release / build / ...), a / n = all / no installs
-and upgrades, Enter = run, q or Esc = cancel.
+Keys: Up/Down or j/k move, Space or Enter cycles the item's marks (+ ↑ ✓ ✗)
+or, on the Continue row at the end, runs; Left/Right or h/l change the
+source (release / build / ...), a / n = all / no installs and upgrades,
+q or Esc = cancel.
 """
 
 import os
@@ -123,21 +124,35 @@ def fit(text: str, width: int) -> str:
 _fit = fit
 
 
+def _summary(items) -> str:
+    """What Continue will do, e.g. "2 to install · 1 to remove"."""
+    counts = {"+": 0, "↑": 0, "✗": 0}
+    for it in items:
+        m = it.mark()
+        if m in counts:
+            counts[m] += 1
+    words = {"+": "to install", "↑": "to upgrade", "✗": "to remove"}
+    parts = [f"{n} {words[m]}" for m, n in counts.items() if n]
+    return " · ".join(parts) or "nothing selected"
+
+
 def checklist(items, title: str, on_change=None) -> bool:
-    """Shows the items (objects with .group, .label, .status, .tone, .checked,
-    .methods, .method, .locked, .note) and lets the user edit them in place.
+    """Shows the items (objects with .group, .label, .status, .tone, .mark(),
+    .cycle(), .pick_method(), .methods, .method, .locked, .note) and lets the
+    user edit them in place, then pick Continue at the end.
     on_change(items) runs after every edit (to update dependencies).
-    Returns True if the user pressed Enter, False if cancelled."""
-    rows = []  # ("group", name) or ("item", item)
+    Returns True for Continue, False if cancelled."""
+    rows = []  # ("group", name) | ("item", item) | ("gap", None) | ("continue", None)
     last_group = None
     for item in items:
         if item.group != last_group:
             rows.append(("group", item.group))
             last_group = item.group
         rows.append(("item", item))
-    selectable = [i for i, (kind, _) in enumerate(rows) if kind == "item"]
-    if not selectable:
+    if not rows:
         return False
+    rows += [("gap", None), ("continue", None)]
+    selectable = [i for i, (kind, _) in enumerate(rows) if kind in ("item", "continue")]
     cursor, top = 0, 0
     out = sys.stdout
 
@@ -151,12 +166,20 @@ def checklist(items, title: str, on_change=None) -> bool:
         elif row_index >= top + body:
             top = row_index - body + 1
         lines = [f"{BOLD}{_fit(title, width)}{RESET}",
-                 f"{DIM}{_fit('Space cycle: + install  ↑ upgrade  ✓ keep  ✗ remove   ←/→ source'
-                              '   a all  n none  Enter run  q quit', width)}{RESET}"]
+                 f"{DIM}{_fit('Space/Enter cycle: + install  ↑ upgrade  ✓ keep  ✗ remove'
+                              '   ←/→ source   a all  n none   q quit', width)}{RESET}"]
         for i in range(top, min(top + body, len(rows))):
             kind, value = rows[i]
+            pointer = f"{BOLD}›{RESET}" if i == row_index else " "
             if kind == "group":
                 lines.append(f"{CYAN}{BOLD}{_fit(value, width)}{RESET}")
+                continue
+            if kind == "gap":
+                lines.append("")
+                continue
+            if kind == "continue":
+                button = f"{REV}{BOLD} Continue {RESET}" if i == row_index else f"{BOLD}[ Continue ]{RESET}"
+                lines.append(f"{pointer} {button}  {DIM}{_fit(_summary(items), max(width - 18, 10))}{RESET}")
                 continue
             item = value
             mark = item.mark()
@@ -174,9 +197,9 @@ def checklist(items, title: str, on_change=None) -> bool:
             colour = {"ok": GREEN, "update": YELLOW, "missing": "", "error": RED}.get(item.tone, "")
             label = _fit(item.label, 30).ljust(30)
             status = _fit(item.status, max(width - 62, 10)).ljust(max(width - 62, 10))
-            pointer = f"{BOLD}›{RESET}" if i == row_index else " "
             lines.append(f"{pointer} {box} {label} {colour}{status}{RESET} {source}")
-        note = rows[row_index][1].note
+        kind, value = rows[row_index]
+        note = value.note if kind == "item" else ""
         lines.append("")
         lines.append(f"{DIM}{_fit(note, width)}{RESET}" if note else "")
         out.write("\x1b[H\x1b[2J" + "\r\n".join(lines))
@@ -191,23 +214,25 @@ def checklist(items, title: str, on_change=None) -> bool:
                 if keys.pending():
                     # More input already waiting right after a key: a paste
                     # (Ctrl+V, right-click), not typing. Ignored, so pasted
-                    # text can't toggle items or press Enter.
+                    # text can't change items or press Continue.
                     keys.drain()
                     continue
                 if key == "suspend":
                     keys.suspend()
                     continue
-                item = rows[selectable[cursor]][1]
+                kind, item = rows[selectable[cursor]]
                 if key in ("up", "k"):
                     cursor = max(cursor - 1, 0)
                 elif key in ("down", "j"):
                     cursor = min(cursor + 1, len(selectable) - 1)
-                elif key == "space":
+                elif key in ("space", "enter"):
+                    if kind == "continue":
+                        return True
                     item.cycle()
-                elif key in ("left", "h") and len(item.methods) > 1:
+                elif key in ("left", "h") and item and len(item.methods) > 1:
                     item.method = (item.method - 1) % len(item.methods)
                     item.pick_method()
-                elif key in ("right", "l") and len(item.methods) > 1:
+                elif key in ("right", "l") and item and len(item.methods) > 1:
                     item.method = (item.method + 1) % len(item.methods)
                     item.pick_method()
                 elif key == "a":  # install/upgrade everything; marked removals stay
@@ -218,8 +243,6 @@ def checklist(items, title: str, on_change=None) -> bool:
                     for _, it in (r for r in rows if r[0] == "item"):
                         if not it.locked:
                             it.checked = False
-                elif key == "enter":
-                    return True
                 elif key in ("esc", "q"):
                     return False
                 if on_change:
