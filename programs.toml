@@ -21,7 +21,8 @@
 #   via      install with another tool: { npm | uv | dotnet | go | rustup |
 #            ghcup | opam | cs | luarocks = "package(s)" } (that tool is
 #            checked too when it's missing)
-#   pkg_bin  (Windows) folder the package installs its programs into, for
+#   command  (per OS) a different command than the one above (python3 on Linux)
+#   pkg_bin  (Windows) folder(s) the package installs its programs into, for
 #            installers that don't add themselves to PATH when run silently:
 #            added to the user PATH. Without it, a package install whose
 #            command still isn't on PATH counts as failed.
@@ -459,6 +460,19 @@ release = { asset = 'pandoc-[\d.]+-linux-amd64\.tar\.gz$' }
 pkg = { pacman = "pandoc-cli", apt = "pandoc" }
 
 # ─── Languages (for `dotfiles new`) ─────────────────────────────────────────
+
+[[program]]
+id = "python"
+name = "Python 3 (also rebuilds the dotfiles binary)"
+group = "Languages"
+optional = true
+command = "python"
+[program.windows]
+pkg = { winget = "Python.Python.3.13" }
+pkg_bin = ["%LOCALAPPDATA%/Programs/Python/Python313", "%ProgramFiles%/Python313"]
+[program.linux]
+command = "python3"
+pkg = { pacman = "python", apt = "python3-venv" }  # (venv: the binary's build needs it)
 
 [[program]]
 id = "uv"

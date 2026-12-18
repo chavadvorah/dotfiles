@@ -406,14 +406,16 @@ def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
     """After a package-manager install: the command must run. Some installers
     don't add themselves to PATH when silent (Icarus Verilog); `pkg_bin` names
     their folder, which is then added to the user PATH."""
-    if ctx.test_mode or shutil.which(prog["command"]):
+    found = shutil.which(prog["command"])
+    if ctx.test_mode or (found and "\\windowsapps\\" not in found.lower()):  # (Store stubs)
         return
-    folder = spec.get("pkg_bin")
-    if folder and (Path(os.path.expandvars(folder)) / (prog["command"] + EXE)).exists():
-        folder = str(Path(os.path.expandvars(folder)))
-        add_user_path(ctx, folder)
-        os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
-        return
+    folders = spec.get("pkg_bin", [])
+    for folder in [folders] if isinstance(folders, str) else folders:
+        folder = Path(os.path.expandvars(folder))
+        if (folder / (prog["command"] + EXE)).exists():
+            add_user_path(ctx, str(folder))
+            os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+            return
     raise SetupError(f"installed, but {prog['command']} isn't on PATH")
 
 

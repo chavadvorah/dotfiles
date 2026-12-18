@@ -65,6 +65,36 @@ def built_repo_url() -> str:
         return ""
 
 
+def built_commit() -> str:
+    """The commit the binary was built from (empty if unknown)."""
+    try:
+        from dotfiles_setup._build_info import BUILD_COMMIT
+        return BUILD_COMMIT
+    except ImportError:
+        return ""
+
+
+def binary_name() -> str:
+    """bin/'s binary for this machine, without .exe: dotfiles-windows-x64 ..."""
+    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
+        platform.machine().lower(), platform.machine().lower())
+    return f"dotfiles-{os_key()}-{arch}"
+
+
+EXE = ".exe" if sys.platform == "win32" else ""
+
+
+def load_catalog(path: Path) -> dict:
+    """programs.toml, with per-OS `command` overrides applied."""
+    with open(path, "rb") as f:
+        catalog = tomllib.load(f)
+    for prog in catalog.get("program", []):
+        command = prog.get(os_key(), {}).get("command")
+        if command:
+            prog["command"] = command
+    return catalog
+
+
 def os_key() -> str:
     if sys.platform == "win32":
         return "windows"
@@ -279,6 +309,175 @@ def setup_git_identity(dry_run: bool) -> None:
 
 # ─── Commands ───────────────────────────────────────────────────────────────
 
+# ─── The `dotfiles` command and keeping it current ──────────────────────────
+
+def install_command(root: Path) -> None:
+    """Puts bin/'s binary on PATH as `dotfiles`: bin\\dotfiles.exe plus bin\\
+    on the user PATH (Windows), a ~/.local/bin/dotfiles link (Linux)."""
+    from dotfiles_setup import installers as inst
+    binary = root / "bin" / (binary_name() + EXE)
+    if not binary.exists():
+        print(f"  command   no binary in bin/ yet: python dotfiles.py build")
+        return
+    ctx = inst.Context(placeholders(), os_key())
+    if os_key() == "windows":
+        command = root / "bin" / "dotfiles.exe"
+        for old in root.glob("bin/*.old"):  # (left by replacing a running exe)
+            if not _locked(old):
+                old.unlink()
+        if not (command.exists() and same_content(binary, command)):
+            if command.exists():
+                if _locked(command):  # running: Windows lets it be renamed
+                    command.replace(command.with_name(command.name + f".{os.getpid()}.old"))
+                else:
+                    command.unlink()
+            shutil.copy2(binary, command)
+            print(f"  command   dotfiles -> {command}")
+        inst.add_user_path(ctx, str(command.parent))
+        inst.refresh_path_from_registry()
+    else:
+        link = Path(placeholders()["HOME"]) / ".local" / "bin" / "dotfiles"
+        if not (link.is_symlink() and link.resolve() == binary.resolve()):
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.symlink_to(binary)
+            print(f"  command   dotfiles -> {binary}")
+
+
+def _locked(path: Path) -> bool:
+    """True if Windows won't let the file be deleted (a running exe)."""
+    try:
+        with open(path, "ab"):
+            return False
+    except PermissionError:
+        return True
+
+
+def _say(text: str, tone: str | None = None, end_line: bool = True) -> None:
+    """One status line; a "…" line is replaced by the next one (terminal)."""
+    from dotfiles_setup.progress import MARKS
+    tty = sys.stdout.isatty()
+    line = f"  {text}" + (f" {MARKS[tone]}" if tone else "")
+    if tty:
+        sys.stdout.write("\r\x1b[K" + line + ("\n" if end_line else ""))
+    elif end_line:
+        sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def find_python() -> str | None:
+    """A Python 3.11+ that can build the binary (this one, if not frozen)."""
+    if not FROZEN:
+        return sys.executable
+    # Every folder on PATH, not just the first hit: the Windows Store's
+    # python.exe (opens the Store) is often first
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not folder or "windowsapps" in folder.lower():
+            continue
+        for name in ("python3", "python"):
+            path = Path(folder) / (name + EXE)
+            if not path.is_file():
+                continue
+            ok = subprocess.run([str(path), "-c", "import sys; sys.exit(sys.version_info < (3, 11))"],
+                                capture_output=True)
+            if ok.returncode == 0:
+                return str(path)
+    return None
+
+
+def self_update(root: Path, list_only: bool) -> int | None:
+    """`dotfiles update`, first: pull main from GitHub (fast-forward only, on
+    main with nothing local), rebuild the binary if its source changed, then
+    rerun the command with the new code. Returns the rerun's exit code, or
+    None to carry on."""
+    if not (root / ".git").exists() or not shutil.which("git"):
+        return None
+    print("dotfiles")
+    pulled = 0
+    _say("Checking GitHub …", end_line=False)
+    fetch = subprocess.run(["git", "-C", str(root), "fetch", "-q", "origin", "main"],
+                           capture_output=True, text=True, timeout=60)
+    if fetch.returncode != 0:
+        _say("repo: GitHub unreachable, not checked", "missing")
+    else:
+        def count(spec: str) -> int:
+            out = git(root, "rev-list", "--count", spec, check=False, capture=True).stdout
+            return int(out.strip() or 0)
+        behind, ahead = count("HEAD..origin/main"), count("origin/main..HEAD")
+        branch = git(root, "branch", "--show-current", capture=True).stdout.strip()
+        dirty = bool(git(root, "status", "--porcelain", "--untracked-files=no",
+                         capture=True).stdout.strip())
+        commits = f"{behind} commit{'s' if behind != 1 else ''}"
+        new = f"{commits} new on GitHub"
+        if behind == 0:
+            _say("repo: up to date", "ok")
+        elif list_only:
+            _say(f"repo: {new}", "update")
+        elif branch != "main" or dirty or ahead:
+            why = (f"on branch {branch}" if branch != "main" else
+                   "uncommitted changes" if dirty else f"{ahead} unpushed commit(s)")
+            _say(f"repo: {new}, not pulled ({why})", "update")
+        elif git(root, "pull", "-q", "--ff-only", check=False).returncode == 0:
+            pulled = behind
+            _say(f"repo: pulled {commits}", "ok")
+        else:
+            _say("repo: git pull failed", "error")
+
+    # The binary: built from the source it's next to?
+    binary = root / "bin" / (binary_name() + EXE)
+    stamp = root / "bin" / (binary_name() + ".commit")
+    built = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
+    if not binary.exists():
+        stale = "missing"
+    elif not built:
+        stale = "built from unknown source"
+    else:
+        diff = git(root, "diff", "--quiet", built, "HEAD", "--", "dotfiles.py",
+                   "dotfiles_setup", "programs.toml", check=False)
+        stale = "" if diff.returncode == 0 else "older than the source"
+    rebuilt = False
+    if not stale:
+        _say("binary: matches the source", "ok")
+    elif list_only:
+        _say(f"binary: {stale}", "update")
+    else:
+        python = find_python()
+        if not python:
+            _say("binary: needs Python 3.11+ to rebuild; installing it", "update")
+            from dotfiles_setup import Context, run_setup
+            from dotfiles_setup.installers import refresh_path_from_registry
+            run_setup(Context(placeholders(), os_key()), load_catalog(root / "programs.toml"),
+                      git_identity_file(), setup_git_identity, assume_yes=True,
+                      list_only=False, only={"python"})
+            refresh_path_from_registry()
+            python = find_python()
+        if not python:
+            _say("binary: not rebuilt (no Python 3.11+)", "error")
+        else:
+            _say(f"Rebuilding the binary ({stale}) …", end_line=False)
+            r = subprocess.run([python, str(root / "dotfiles.py"), "build"],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                _say("binary: build failed", "error")
+                print("\n".join((r.stdout + r.stderr).strip().splitlines()[-8:]))
+            else:
+                rebuilt = True
+                _say("binary: rebuilt", "ok")
+                install_command(root)
+    print()
+    if list_only:
+        return None
+    # Carry on with the new code
+    env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
+    if FROZEN and rebuilt:
+        return subprocess.run([str(binary), *sys.argv[1:]], env=env).returncode
+    if not FROZEN and pulled:
+        return subprocess.run([sys.executable, str(root / "dotfiles.py"), *sys.argv[1:]],
+                              env=env).returncode
+    return None
+
+
 def cmd_status(root: Path, args) -> int:
     files, clones = load_manifest(root)
     width = max((len(e.label) for e in files), default=0)
@@ -362,6 +561,8 @@ def cmd_install(root: Path, args) -> int:
                 continue
             subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
     print(f"{dry}Config files: {changed} installed, {len(files) - changed} unchanged")
+    if not args.dry_run:
+        install_command(root)
     if args.dry_run or args.no_setup:
         return 0
     print()
@@ -402,8 +603,7 @@ def cmd_bootstrap(root: Path | None, args) -> int:
         refresh_path_from_registry()
     if not shutil.which("git"):
         print("\nInstalling git …")
-        with open(bundled("programs.toml"), "rb") as f:
-            catalog = tomllib.load(f)
+        catalog = load_catalog(bundled("programs.toml"))
         from dotfiles_setup import Context, run_setup
         run_setup(Context(placeholders(), os_key()), catalog, git_identity_file(),
                   setup_git_identity, assume_yes=True, list_only=False,
@@ -426,27 +626,31 @@ def cmd_bootstrap(root: Path | None, args) -> int:
             return 1
 
     # This binary goes into the clone's bin/ (not tracked), for everyday use
+    # (under its release name, with the commit it was built from, so
+    # `update` knows when to rebuild it)
     if FROZEN:
-        target = dest / "bin" / Path(sys.executable).name
+        target = dest / "bin" / (binary_name() + EXE)
         if Path(sys.executable).resolve() != target.resolve():
             target.parent.mkdir(exist_ok=True)
             shutil.copy2(sys.executable, target)
             print(f"  copied to {target}")
+        if built_commit():
+            (dest / "bin" / (binary_name() + ".commit")).write_text(built_commit() + "\n",
+                                                                     encoding="utf-8")
 
     # 3 + 4. configs, then the checklist
     print()
     args.dry_run, args.no_setup = False, False
     code = cmd_install(dest, args)
-    print(f"\nFrom now on, run dotfiles from {dest}")
+    print("\nFrom now on: dotfiles <command> (in a new terminal)")
     return code
 
 
 def cmd_setup(root: Path, args) -> int:
     from dotfiles_setup import Context, run_setup
-    with open(root / "programs.toml", "rb") as f:
-        catalog = tomllib.load(f)
     ctx = Context(placeholders(), os_key())
     only = {k.strip() for k in getattr(args, "only", "").split(",") if k.strip()} or None
+    catalog = load_catalog(root / "programs.toml")
     return run_setup(ctx, catalog, git_identity_file(), setup_git_identity,
                      assume_yes=args.yes, list_only=args.list, only=only,
                      prefer=getattr(args, "prefer", None))
@@ -455,8 +659,11 @@ def cmd_setup(root: Path, args) -> int:
 def cmd_update(root: Path, args) -> int:
     from dotfiles_setup import Context
     from dotfiles_setup.update import run_update
-    with open(root / "programs.toml", "rb") as f:
-        catalog = tomllib.load(f)
+    if os.environ.get("DOTFILES_SELF_UPDATED") != "1":
+        code = self_update(root, args.list)
+        if code is not None:
+            return code
+    catalog = load_catalog(root / "programs.toml")
     return run_update(Context(placeholders(), os_key()), catalog, assume_yes=args.yes, list_only=args.list)
 
 
@@ -469,8 +676,7 @@ def cmd_new(root: Path, args) -> int:
         return 0
     if not args.name:
         sys.exit("Give the workspace a name: dotfiles new <name> [--lang cpp,python]")
-    with open(root / "programs.toml", "rb") as f:
-        catalog = tomllib.load(f)
+    catalog = load_catalog(root / "programs.toml")
     values = placeholders()
     ctx = Context(values, os_key())
 
@@ -488,9 +694,7 @@ def cmd_git_identity(root: Path, args) -> int:
 def cmd_build(root: Path, args) -> int:
     if getattr(sys, "frozen", False):
         sys.exit("build runs from the script: python dotfiles.py build")
-    arch = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(
-        platform.machine().lower(), platform.machine().lower())
-    name = f"dotfiles-{os_key()}-{arch}"
+    name = binary_name()
 
     # Build files go in a cache folder outside the repo
     if os_key() == "windows":
@@ -521,10 +725,17 @@ def cmd_build(root: Path, args) -> int:
     if not url:
         print("Note: no `origin` remote, so the binary won't know what to clone "
               "(bootstrap will ask for the URL).")
+    commit = git(root, "rev-parse", "HEAD", check=False, capture=True).stdout.strip()
     info = root / "dotfiles_setup" / "_build_info.py"
-    text = f'"""Written by `dotfiles.py build`; not tracked."""\nREPO_URL = {url!r}\n'
+    text = (f'"""Written by `dotfiles.py build`; not tracked."""\n'
+            f"REPO_URL = {url!r}\nBUILD_COMMIT = {commit!r}\n")
     if not info.is_file() or info.read_text(encoding="utf-8") != text:
         info.write_text(text, encoding="utf-8")
+
+    # A running binary can't be overwritten on Windows, but can be renamed
+    target = root / "bin" / (name + EXE)
+    if target.exists() and _locked(target):
+        target.replace(target.with_name(target.name + f".{os.getpid()}.old"))
 
     subprocess.run([
         str(build_python), "-m", "PyInstaller", "--onefile", "--noconfirm", "--log-level", "WARN",
@@ -537,8 +748,8 @@ def cmd_build(root: Path, args) -> int:
         "--hidden-import", "dotfiles_setup._build_info",
         str(root / "dotfiles.py"),
     ], check=True)
-    print(f"Built bin/{name}{'.exe' if os_key() == 'windows' else ''}"
-          + (f" (clones {url})" if url else ""))
+    (root / "bin" / (name + ".commit")).write_text(commit + "\n", encoding="utf-8")
+    print(f"Built bin/{name}{EXE}" + (f" (clones {url})" if url else ""))
     return 0
 
 
@@ -547,7 +758,8 @@ def cmd_release(root: Path, args) -> int:
     download one from .../releases/latest/download/<name>."""
     if not shutil.which("gh"):
         sys.exit("release needs the GitHub CLI (gh), signed in: dotfiles setup --only gh,gh-login")
-    binaries = sorted(p for p in (root / "bin").glob("dotfiles-*") if p.is_file())
+    binaries = sorted(p for p in (root / "bin").glob("dotfiles-*")
+                      if p.is_file() and p.suffix in ("", ".exe"))
     if not binaries:
         sys.exit("No binaries in bin/: run build first (on Windows and in WSL).")
     # Warn about binaries older than the code they're built from

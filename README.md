@@ -62,8 +62,9 @@ Started with no command, outside a clone, it runs `bootstrap`:
 It asks once before starting. `bootstrap --dir <folder>` clones elsewhere;
 `--repo <url>` clones another repo (the URL is built into the binary).
 
-Afterwards, run commands from the clone:
-`~/dotfiles/bin/dotfiles-windows-x64.exe status` (or `python dotfiles.py ...`).
+Afterwards, in a new terminal, `dotfiles <command>` works from any folder:
+`install` puts the binary on PATH (the clone's `bin\` on the Windows user
+PATH as `dotfiles.exe`; a `~/.local/bin/dotfiles` link on Linux).
 
 **By hand**, if git is already there: clone the repo and run
 `python dotfiles.py install --dry-run`, then `install`.
@@ -139,6 +140,12 @@ python dotfiles.py update          # checklist of everything that has something 
 python dotfiles.py update --list   # just print it
 python dotfiles.py update --yes    # update everything listed, no checklist
 ```
+
+`update` first updates dotfiles itself: it pulls `main` from GitHub (only a
+fast-forward, on `main` with no local changes; otherwise it just says how far
+behind the clone is), and if the binary's source changed since it was built,
+rebuilds it (installing Python 3 first if there's none) and carries on with
+the new binary. `--list` only reports. No other command contacts GitHub.
 
 It lists only installed programs with a newer version, all checked, plus:
 - **System packages** (Linux): `yay -Syu` (or `pacman -Syu`) on Arch, `apt
