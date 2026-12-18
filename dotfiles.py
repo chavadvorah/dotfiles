@@ -624,7 +624,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", title="commands", metavar="<command>")
     p = sub.add_parser("help", help="show this help, or a command's")
     p.add_argument("topic", nargs="?", metavar="command")
-    sub.add_parser("status", help="show which files differ (the default)")
+    sub.add_parser("status", help="show which files differ")
     sub.add_parser("diff", help="show differences line by line (repo -> real file)")
     p = sub.add_parser("save", help="copy real files into the repo and commit")
     p.add_argument("-m", "--message", help="commit message")
@@ -689,9 +689,12 @@ def main() -> int:
     if root is None and command not in ("bootstrap", "setup"):
         sys.exit(f"Not inside the dotfiles repo. Run with no command to clone it to "
                  f"{DEFAULT_CLONE} and set up this machine, or run from the repo.")
+    if command is None:
+        parser.print_help()
+        return 0
     if command == "setup" and root is None:
         root = bundled("programs.toml").parent  # the program list packed into the binary
-    code = commands[command or "status"](root, args)
+    code = commands[command](root, args)
     if command == "bootstrap" and FROZEN and os_key() == "windows" and sys.stdin.isatty():
         input("\nPress Enter to close.")  # double-clicked: keep the window open
     return code

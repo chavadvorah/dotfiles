@@ -20,7 +20,7 @@ python dotfiles.py save      # copy the real files in and commit them
 ```
 
 `save -m "message"` sets the commit message; `save --no-commit` only copies.
-Running with no command shows `status`.
+Running with no command shows the help.
 
 Don't edit the copies in this repo: `save` overwrites them with the real files.
 
