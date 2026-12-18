@@ -1,3 +1,5 @@
+`timescale 1ns / 1ps
+
 // A 4-bit counter with synchronous reset
 module {{ident}} (
     input  wire       clk,

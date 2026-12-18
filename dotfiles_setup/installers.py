@@ -376,6 +376,39 @@ def broadcast_environment_change() -> None:
                                              ctypes.byref(result))
 
 
+def registry_path() -> tuple[str, str]:
+    """(system PATH, user PATH) as stored, to tell whether a run changed them
+    (Windows; open terminals keep their old PATH)."""
+    if not WINDOWS:
+        return ("", "")
+    import winreg
+    out = []
+    for root, sub in ((winreg.HKEY_LOCAL_MACHINE,
+                       r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, sub) as key:
+                out.append(winreg.QueryValueEx(key, "Path")[0])
+        except OSError:
+            out.append("")
+    return out[0], out[1]
+
+
+def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
+    """After a package-manager install: the command must run. Some installers
+    don't add themselves to PATH when silent (Icarus Verilog); `pkg_bin` names
+    their folder, which is then added to the user PATH."""
+    if ctx.test_mode or shutil.which(prog["command"]):
+        return
+    folder = spec.get("pkg_bin")
+    if folder and (Path(os.path.expandvars(folder)) / (prog["command"] + EXE)).exists():
+        folder = str(Path(os.path.expandvars(folder)))
+        add_user_path(ctx, folder)
+        os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+        return
+    raise SetupError(f"installed, but {prog['command']} isn't on PATH")
+
+
 def refresh_path_from_registry() -> None:
     """After a package manager install, pick up the PATH it set."""
     if not WINDOWS:
@@ -880,6 +913,7 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
             cmd += ["--override", pkg["winget_override"]]
         ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']} with winget")
         refresh_path_from_registry()
+        check_on_path(ctx, prog, spec)
     elif manager == "choco":
         verb = "upgrade" if upgrade else "install"
         ctx.queue_admin(f"{verb.title()} {prog['name']} (Chocolatey)", f"choco {verb} {name} -y --no-progress")

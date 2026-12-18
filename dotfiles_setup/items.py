@@ -694,6 +694,7 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
 
     results = []
     cancelled = False
+    path_before = inst.registry_path()
     for i in chosen:
         if cancelled:
             results.append((i, "not run"))
@@ -725,6 +726,6 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         print("  ✗ admin steps " + ("skipped" if cancelled else "didn't run"))
     if cancelled:
         return 130
-    if WINDOWS and not ctx.test_mode:
-        print("\nOpen a new terminal for the PATH changes.")
+    if inst.registry_path() != path_before:
+        print("\nPATH changed: open a new terminal to use it.")
     return 0 if all(o in ("done", "removed") for _, o in results) and admin_ok else 1

@@ -21,6 +21,10 @@
 #   via      install with another tool: { npm | uv | dotnet | go | rustup |
 #            ghcup | opam | cs | luarocks = "package(s)" } (that tool is
 #            checked too when it's missing)
+#   pkg_bin  (Windows) folder the package installs its programs into, for
+#            installers that don't add themselves to PATH when run silently:
+#            added to the user PATH. Without it, a package install whose
+#            command still isn't on PATH counts as failed.
 #   replaces winget / choco ids an older install may have (an id ending in *
 #            matches every id that starts with the rest). Whatever older copy
 #            is on PATH (winget, Chocolatey, a file in ~/.local/bin) is removed
@@ -666,6 +670,7 @@ command = "iverilog"
 version_args = ["-V"]
 [program.windows]
 pkg = { winget = "Icarus.Verilog" }
+pkg_bin = "C:/iverilog/bin"  # (its silent install doesn't add itself to PATH)
 [program.linux]
 pkg = { pacman = "iverilog", apt = "iverilog" }
 

@@ -359,6 +359,7 @@ def new_workspace(root: Path, catalog: dict, os_key: str, home: Path, args,
     for t in templates:
         ids += t.tools(os_key) + t.servers(os_key)
     missing = missing_tools(ids, catalog, os_key)
+    path_before = inst.registry_path()
     if missing and not args.no_tools:
         print(f"Missing: {tool_names(missing, catalog)}. Opening the setup checklist for them ...")
         run_tools(set(missing), args.yes)
@@ -411,5 +412,8 @@ def new_workspace(root: Path, catalog: dict, os_key: str, home: Path, args,
     print(f"\nCreated {dest}")
     for p in problems:
         print(f"  ! {p}")
-    print(f"Next: cd {dest} && make test")
+    if inst.registry_path() != path_before:  # (this terminal still has the old PATH)
+        print(f"Next, in a new terminal: cd {dest} && make test")
+    else:
+        print(f"Next: cd {dest} && make test")
     return 0 if not problems else 1
