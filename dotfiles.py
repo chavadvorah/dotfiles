@@ -361,6 +361,14 @@ def cmd_install(root: Path, args) -> int:
                 print("            skipped: git is not installed")
                 continue
             subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
+    # Where this repo is, for the `dotfiles` shell function (profile / .bashrc)
+    where = Path(placeholders()["XDG_CONFIG_HOME"]) / "dotfiles" / "repo"
+    current = where.read_text(encoding="utf-8").strip() if where.exists() else ""
+    if current != str(root):
+        print(f"  {dry}repo path {root} -> {where}")
+        if not args.dry_run:
+            where.parent.mkdir(parents=True, exist_ok=True)
+            where.write_text(str(root) + "\n", encoding="utf-8")
     print(f"{dry}Config files: {changed} installed, {len(files) - changed} unchanged")
     if args.dry_run or args.no_setup:
         return 0

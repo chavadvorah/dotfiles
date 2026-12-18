@@ -394,6 +394,12 @@ def registry_path() -> tuple[str, str]:
     return out[0], out[1]
 
 
+def shell_reloads_path() -> bool:
+    """Run through the `dotfiles` shell function, which loads PATH changes
+    into the terminal afterwards (otherwise it keeps its old PATH)."""
+    return os.environ.get("DOTFILES_RELOADS_PATH") == "1"
+
+
 def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
     """After a package-manager install: the command must run. Some installers
     don't add themselves to PATH when silent (Icarus Verilog); `pkg_bin` names

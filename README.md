@@ -22,6 +22,12 @@ python dotfiles.py save      # copy the real files in and commit them
 `save -m "message"` sets the commit message; `save --no-commit` only copies.
 Running with no command shows the help.
 
+After `install`, the PowerShell profile and `.bashrc` provide a `dotfiles`
+command that works from any folder (`dotfiles status`, `dotfiles new ...`).
+It also loads the PATH changes an install made into the open terminal, which
+`python dotfiles.py` run directly can't do. `install` records where the repo
+is in `~/.config/dotfiles/repo`.
+
 Don't edit the copies in this repo: `save` overwrites them with the real files.
 
 **Two machines:** `save` copies *this* machine's files in. Before saving on a
@@ -57,8 +63,9 @@ Started with no command, outside a clone, it runs `bootstrap`:
 It asks once before starting. `bootstrap --dir <folder>` clones elsewhere;
 `--repo <url>` clones another repo (the URL is built into the binary).
 
-Afterwards, run commands from the clone:
-`~/dotfiles/bin/dotfiles-windows-x64.exe status` (or `python dotfiles.py ...`).
+Afterwards, open a new terminal and use the `dotfiles` command
+(`dotfiles status`); it runs `python dotfiles.py`, or the binary in the
+clone's `bin/` when there's no Python.
 
 **By hand**, if git is already there: clone the repo and run
 `python dotfiles.py install --dry-run`, then `install`.

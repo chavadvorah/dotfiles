@@ -727,5 +727,6 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     if cancelled:
         return 130
     if inst.registry_path() != path_before:
-        print("\nPATH changed: open a new terminal to use it.")
+        print("\nPATH changed: " + ("loaded into this terminal on exit." if inst.shell_reloads_path()
+                                    else "open a new terminal to use it."))
     return 0 if all(o in ("done", "removed") for _, o in results) and admin_ok else 1

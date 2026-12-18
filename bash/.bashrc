@@ -44,13 +44,35 @@ export PATH="$PATH:$HOME/.dotnet/tools:$JAVA_HOME/bin:$HOME/.yarn/bin:$HOME/node
 [[ ":$PATH:" != *":$HOME/.local/bin:"* ]] && PATH="$HOME/.local/bin:$PATH"
 
 # Language toolchains' own bin folders (installed by `dotfiles setup` / `dotfiles new`)
-for d in "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.ghcup/bin" \
-         "$HOME/.local/share/coursier/bin" "$HOME/.luarocks/bin"; do
-    [[ -d "$d" && ":$PATH:" != *":$d:"* ]] && PATH="$PATH:$d"
-done
-unset d
-command -v opam >/dev/null && eval "$(opam env --shell=bash 2>/dev/null)"
-command -v luarocks >/dev/null && eval "$(luarocks path --bin 2>/dev/null | grep -v '^export PATH')"
+_toolchain_paths() {
+    local d
+    for d in "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.ghcup/bin" \
+             "$HOME/.local/share/coursier/bin" "$HOME/.luarocks/bin"; do
+        [[ -d "$d" && ":$PATH:" != *":$d:"* ]] && PATH="$PATH:$d"
+    done
+    command -v opam >/dev/null && eval "$(opam env --shell=bash 2>/dev/null)"
+    command -v luarocks >/dev/null && eval "$(luarocks path --bin 2>/dev/null | grep -v '^export PATH')"
+    return 0
+}
+_toolchain_paths
+
+# dotfiles: runs the dotfiles tool, then picks up toolchain folders it created
+# and newly linked programs in this shell
+dotfiles() {
+    local repo="$DOTFILES_REPO" rc
+    # (where `dotfiles install` ran from)
+    [[ -z "$repo" ]] && repo=$(head -n1 "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/repo" 2>/dev/null)
+    repo="${repo:-$HOME/dotfiles}"
+    if command -v python3 >/dev/null; then
+        DOTFILES_RELOADS_PATH=1 python3 "$repo/dotfiles.py" "$@"
+    else
+        DOTFILES_RELOADS_PATH=1 "$repo/bin/dotfiles-linux-x64" "$@"
+    fi
+    rc=$?
+    _toolchain_paths
+    hash -r
+    return $rc
+}
 
 # Prompt setup
 source "$HOME/.local/bin/git-prompt.sh"
