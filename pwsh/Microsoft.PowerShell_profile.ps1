@@ -1,8 +1,34 @@
 #Use CTRL+Space to accept powershell autocomplete suggestions
 Set-PSReadLineKeyHandler -Key Ctrl+Spacebar -Function AcceptSuggestion
 
-# Oh-my-posh setup
 Clear-Host
+
+# Update-Path: reloads PATH from the system and user settings, so programs
+# installed since this terminal opened are found. Folders this session added
+# itself (a venv ...) stay in front. -Quiet: print only what was added.
+function Update-Path([switch]$Quiet) {
+    if (-not $IsWindows) {
+        if (-not $Quiet) { 'Update-Path: Windows only (bash: update-path)' }
+        return
+    }
+    $saved = @(
+        [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
+        [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+    ) | Where-Object { $_ }
+    $current = $env:Path -split ';' | Where-Object { $_ }
+    $own = $current | Where-Object { $_ -notin $saved }
+    $env:Path = (@($own) + $saved | Select-Object -Unique) -join ';'
+    $added = $saved | Where-Object { $_ -notin $current } | Select-Object -Unique
+    if ($added) { $added | ForEach-Object { "PATH: + $_" } }
+    elseif (-not $Quiet) { 'PATH: no changes' }
+}
+
+# On every load (new terminal, `. $PROFILE`), before anything below runs a
+# program: terminals started by apps that were already running (VS Code ...)
+# otherwise keep those apps' old PATH
+Update-Path -Quiet
+
+# Oh-my-posh prompt
 oh-my-posh init pwsh --config "$env:USERPROFILE\.config\oh-my-posh\moonlight_custom-catppuccin.omp.json" | Invoke-Expression
 
 # Choco tab completion
@@ -20,7 +46,8 @@ if (Test-Path($ChocolateyProfile)) {
 # that matches no files is passed through literally, like bash.
 function nvim {
     $prev = $null
-    $expandedArgs = foreach ($arg in $args) {
+    # @( ): one result would be a plain string, which splatting splits into letters
+    $expandedArgs = @(foreach ($arg in $args) {
         if ($arg -is [string] -and
             $arg -notmatch '^[-+]' -and
             $prev -notin '-c', '--cmd' -and
@@ -31,7 +58,7 @@ function nvim {
             $arg
         }
         $prev = $arg
-    }
+    })
     & nvim.exe @expandedArgs
 }
 
@@ -142,27 +169,3 @@ function vifm {
 function rmrf {
     Remove-Item -Recurse:$true -Force:$true -ErrorAction SilentlyContinue $args
 }
-
-# Update-Path: reloads PATH from the system and user settings, so programs
-# installed since this terminal opened are found. Folders this session added
-# itself (a venv ...) stay in front. -Quiet: print only what was added.
-function Update-Path([switch]$Quiet) {
-    if (-not $IsWindows) {
-        if (-not $Quiet) { 'Update-Path: Windows only (bash: update-path)' }
-        return
-    }
-    $saved = @(
-        [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
-        [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
-    ) | Where-Object { $_ }
-    $current = $env:Path -split ';' | Where-Object { $_ }
-    $own = $current | Where-Object { $_ -notin $saved }
-    $env:Path = (@($own) + $saved | Select-Object -Unique) -join ';'
-    $added = $saved | Where-Object { $_ -notin $current } | Select-Object -Unique
-    if ($added) { $added | ForEach-Object { "PATH: + $_" } }
-    elseif (-not $Quiet) { 'PATH: no changes' }
-}
-
-# On every load (new terminal, `. $PROFILE`): terminals started by apps that
-# were already running (VS Code ...) otherwise keep those apps' old PATH
-Update-Path -Quiet
