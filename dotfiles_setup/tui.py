@@ -1,6 +1,6 @@
 """A small full-screen checklist for the terminal (no extra libraries).
 
-Keys: Up/Down or j/k move, Space or Enter cycles the item's marks (+ ↑ ✓ ✗)
+Keys: Up/Down or j/k move, Home = top, End = Continue, Space or Enter cycles the item's marks (+ ↑ ✓ ✗)
 or, on the Continue row at the end, runs; Left/Right or h/l change the
 source (release / build / ...), a / n = all / no installs and upgrades,
 q or Esc = cancel.
@@ -36,7 +36,8 @@ if os.name == "nt":
         def read(self) -> str:
             ch = msvcrt.getwch()
             if ch in ("\x00", "\xe0"):
-                return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch(), "")
+                return {"H": "up", "P": "down", "K": "left", "M": "right",
+                        "G": "home", "O": "end"}.get(msvcrt.getwch(), "")
             # Ctrl+C cancels; Ctrl+Z (no job control on Windows) does nothing
             return {"\r": "enter", "\x1b": "esc", " ": "space", "\x03": "esc", "\x1a": ""}.get(ch, ch)
 
@@ -57,6 +58,14 @@ else:
     def enable_vt() -> None:
         pass
 
+    # What follows ESC for each key, in the forms terminals send
+    _SEQUENCES = {
+        "[A": "up", "[B": "down", "[D": "left", "[C": "right",
+        "OA": "up", "OB": "down", "OD": "left", "OC": "right",
+        "[H": "home", "OH": "home", "[1~": "home", "[7~": "home",
+        "[F": "end", "OF": "end", "[4~": "end", "[8~": "end",
+    }
+
     class _Keys:
         def __enter__(self):
             self.fd = sys.stdin.fileno()
@@ -71,11 +80,16 @@ else:
         def read(self) -> str:
             ch = os.read(self.fd, 1).decode(errors="ignore")
             if ch == "\x1b":
-                # An arrow key sends ESC [ A..D; a lone Esc sends nothing more
-                if select.select([self.fd], [], [], 0.05)[0]:
-                    seq = os.read(self.fd, 2).decode(errors="ignore")
-                    return {"[A": "up", "[B": "down", "[D": "left", "[C": "right"}.get(seq, "")
-                return "esc"
+                # Keys send ESC + a sequence (arrows ESC [ A, Home ESC [ H or
+                # ESC [ 1 ~ ...); a lone Esc sends nothing more
+                seq = ""
+                while len(seq) < 6 and select.select([self.fd], [], [], 0.05)[0]:
+                    seq += os.read(self.fd, 1).decode(errors="ignore")
+                    if len(seq) >= 2 and (seq[-1].isalpha() or seq[-1] == "~"):
+                        break
+                if not seq:
+                    return "esc"
+                return _SEQUENCES.get(seq, "")
             return {"\r": "enter", "\n": "enter", " ": "space", "\x03": "esc",
                     "\x1a": "suspend"}.get(ch, ch)
 
@@ -225,6 +239,10 @@ def checklist(items, title: str, on_change=None) -> bool:
                     cursor = max(cursor - 1, 0)
                 elif key in ("down", "j"):
                     cursor = min(cursor + 1, len(selectable) - 1)
+                elif key == "home":
+                    cursor, top = 0, 0
+                elif key == "end":  # (the Continue row)
+                    cursor = len(selectable) - 1
                 elif key in ("space", "enter"):
                     if kind == "continue":
                         return True

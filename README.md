@@ -100,7 +100,7 @@ system settings (long paths, Explorer, Developer Mode, WSL).
 - Marks: `[+]` install, `[↑]` upgrade (or reinstall a broken one), `[✓]`
   installed, kept, `[✗]` remove (red), `[ ]` nothing. Missing things start
   at `[+]`, except language toolchains and servers; outdated ones at `[✓]`.
-- Keys: ↑/↓ or j/k move, Space or Enter cycles an item's marks (remove
+- Keys: ↑/↓ or j/k move, Home jumps to the top, End to Continue, Space or Enter cycles an item's marks (remove
   always last), ←/→ or h/l change how a program is installed (**build** from
   the latest git tag, download the **release**, the package manager, or
   another tool such as npm, uv, dotnet, go, rustup, ghcup, opam, cs or
