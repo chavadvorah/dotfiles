@@ -252,8 +252,7 @@ def setup_git_identity(dry_run: bool) -> None:
                 return out
         return ""
 
-    print(f"Git name and email for commits on this machine (saved in {path}).")
-    print("Press Enter to keep the value in [brackets].")
+    print(f"Git identity for this machine ({path}); Enter keeps [the current value]")
     for key, label in (("user.name", "Name"), ("user.email", "Email")):
         cur = current(key)
         if key == "user.email":
@@ -261,8 +260,8 @@ def setup_git_identity(dry_run: bool) -> None:
             # without putting the real email in public history
             noreply = github_noreply_email()
             if noreply and cur != noreply:
-                print(f"  Suggesting your GitHub noreply address"
-                      f"{f' (currently {cur})' if cur else ''}.")
+                print(f"  GitHub noreply address suggested"
+                      f"{f' (current: {cur})' if cur else ''}")
                 cur = noreply
         try:
             answer = input(f"  {label} [{cur}]: " if cur else f"  {label}: ").strip()
@@ -271,7 +270,7 @@ def setup_git_identity(dry_run: bool) -> None:
             answer = ""
         value = answer or cur
         if not value:
-            print(f"  skipped   {label.lower()} (left unset)")
+            print(f"  {label.lower()} left unset")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "config", "--file", str(path), key, value], check=True)
@@ -286,8 +285,8 @@ def cmd_status(root: Path, args) -> int:
         print(f"  {state(e):<14} {e.label:<{width}}  {e.real}")
     for url, dest in clones:
         print(f"  {'ok' if dest.exists() else 'not cloned':<14} {url}  {dest}")
-    print("\nok: same in both | differs: run `diff` to see changes, `save` to keep the real file"
-          "\nnot saved: run `save` | not installed: run `install`")
+    print("\ndiffers: `diff` shows it, `save` keeps the live file | not saved: `save`"
+          " | not installed: `install`")
     return 0
 
 
@@ -318,7 +317,7 @@ def cmd_save(root: Path, args) -> int:
         return 0
     git(root, "add", "--", *saved)
     if git(root, "diff", "--cached", "--quiet", check=False).returncode == 0:
-        print("Nothing to commit: the repo already matches.")
+        print("Nothing to commit.")
         return 0
     message = args.message or f"Save dotfiles {datetime.date.today().isoformat()}"
     git(root, "commit", "-q", "-m", message)
@@ -330,6 +329,7 @@ def cmd_install(root: Path, args) -> int:
     files, clones = load_manifest(root)
     stamp = timestamp()
     dry = "(dry run) " if args.dry_run else ""
+    changed = 0
     for e in files:
         s = state(e)
         if s in ("ok",):
@@ -337,6 +337,7 @@ def cmd_install(root: Path, args) -> int:
         if s in ("not saved", "missing"):
             print(f"  skipped   {e.label} (not in the repo)")
             continue
+        changed += 1
         if e.label == "git/.gitconfig":
             keep_identity_from(e.real, args.dry_run)
         if e.real.exists():
@@ -359,10 +360,10 @@ def cmd_install(root: Path, args) -> int:
                 print("            skipped: git is not installed")
                 continue
             subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
-    print(f"{dry}Config files done. Everything else was already up to date.")
+    print(f"{dry}Config files: {changed} installed, {len(files) - changed} unchanged")
     if args.dry_run or args.no_setup:
         return 0
-    print("\nNext: programs and accounts.")
+    print()
     args.yes, args.list = False, False
     return cmd_setup(root, args)
 
@@ -380,18 +381,18 @@ def cmd_bootstrap(root: Path | None, args) -> int:
         if not url:
             print("No repo URL; pass --repo <url>.")
             return 1
-    print("Setting up this machine from your dotfiles:\n"
-          f"  1. install git, if it's missing\n"
-          f"  2. clone {url}\n     into {dest} (or update it, if it's already there)\n"
-          f"  3. copy the config files into place (anything replaced is backed up)\n"
-          f"  4. open the setup checklist for programs and accounts")
+    print("This will:\n"
+          f"  1. install git if missing\n"
+          f"  2. clone {url} into {dest} (or pull)\n"
+          f"  3. install the config files (replaced files are backed up)\n"
+          f"  4. open the setup checklist")
     if not args.yes:
         try:
             if input("Continue? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-                print("Nothing was changed.")
+                print("Cancelled.")
                 return 1
         except EOFError:
-            print("\nNot run from a terminal: pass --yes to go ahead.")
+            print("\nNot a terminal: pass --yes to go ahead.")
             return 1
 
     # 1. git (Windows: also look for one installed since this terminal opened)
@@ -399,7 +400,7 @@ def cmd_bootstrap(root: Path | None, args) -> int:
         from dotfiles_setup.installers import refresh_path_from_registry
         refresh_path_from_registry()
     if not shutil.which("git"):
-        print("\nInstalling git ...")
+        print("\nInstalling git …")
         with open(bundled("programs.toml"), "rb") as f:
             catalog = tomllib.load(f)
         from dotfiles_setup import Context, run_setup
@@ -407,19 +408,19 @@ def cmd_bootstrap(root: Path | None, args) -> int:
                   setup_git_identity, assume_yes=True, list_only=False,
                   only={"git"}, prefer="release")
         if not shutil.which("git"):
-            print("git still isn't available; install it, then run this again.")
+            print("git still isn't on PATH: install it and run this again.")
             return 1
 
     # 2. clone, or update an existing clone
     if (dest / "manifest.toml").exists() and (dest / ".git").exists():
-        print(f"\n{dest} is already there; updating it ...")
+        print(f"\nUpdating {dest} …")
         if subprocess.run(["git", "-C", str(dest), "pull", "--ff-only"]).returncode != 0:
-            print("  couldn't update it (local changes?); going on with it as it is.")
+            print("  git pull failed (local changes?); using it as is")
     elif dest.exists() and any(dest.iterdir()):
         print(f"{dest} exists and isn't your dotfiles repo; pass --dir <folder>.")
         return 1
     else:
-        print(f"\nCloning into {dest} ...")
+        print()
         if subprocess.run(["git", "clone", url, str(dest)]).returncode != 0:
             return 1
 
@@ -429,13 +430,13 @@ def cmd_bootstrap(root: Path | None, args) -> int:
         if Path(sys.executable).resolve() != target.resolve():
             target.parent.mkdir(exist_ok=True)
             shutil.copy2(sys.executable, target)
-            print(f"  copied this program to {target}")
+            print(f"  copied to {target}")
 
     # 3 + 4. configs, then the checklist
     print()
     args.dry_run, args.no_setup = False, False
     code = cmd_install(dest, args)
-    print(f"\nFrom now on, run commands from the repo: {dest}")
+    print(f"\nFrom now on, run dotfiles from {dest}")
     return code
 
 
@@ -506,7 +507,7 @@ def cmd_build(root: Path, args) -> int:
     else:
         build_python = venv_python
         if not venv_python.exists():
-            print(f"PyInstaller not found; setting it up in {cache} ...")
+            print(f"Installing PyInstaller in {cache} …")
             subprocess.run([sys.executable, "-m", "venv", str(cache / "venv")], check=True)
             subprocess.run([str(venv_python), "-m", "pip", "install", "-q", "pyinstaller"],
                            check=True)

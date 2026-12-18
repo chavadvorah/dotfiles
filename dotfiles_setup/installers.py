@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -332,7 +333,7 @@ def expose(ctx: Context, bin_dir: Path, dest: Path, command: str) -> None:
                 link.unlink()
             link.symlink_to(f)
         else:
-            print(f"  note: {link} exists and isn't a link; left alone")
+            print(f"  {link} isn't a link; left alone")
 
 
 def add_user_path(ctx: Context, folder: str) -> None:
@@ -425,12 +426,20 @@ class Origin:
                 "apt": f"apt {self.ident}"}.get(self.kind, self.ident)
 
 
+_LIST_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_LOCK = threading.Lock()
+
+
 def _listing(ctx: Context, name: str, read) -> dict:
-    if name not in ctx.lists:
-        try:
-            ctx.lists[name] = read()
-        except Exception:
-            ctx.lists[name] = {}
+    """read() once per run, even when several checks ask at the same time."""
+    with _LOCKS_LOCK:
+        lock = _LIST_LOCKS.setdefault(name, threading.Lock())
+    with lock:
+        if name not in ctx.lists:
+            try:
+                ctx.lists[name] = read()
+            except Exception:
+                ctx.lists[name] = {}
     return ctx.lists[name]
 
 
@@ -609,7 +618,7 @@ def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
                     f.unlink()
                     print(f"  deleted the older {f}")
         elif o.kind in ("other",):
-            print(f"  note: another {prog['command']} is in {o.ident}; remove it yourself if it gets in the way")
+            print(f"  another {prog['command']} remains in {o.ident}")
 
 
 def prune_user_path(ctx: Context) -> None:
@@ -755,7 +764,7 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
         # Projects built for older .NET versions still need their runtimes:
         # bring along every runtime the current (other) .NET has
         for kind, ver in other_dotnet_runtimes(ctx):
-            print(f"  adding the {kind} {ver} runtime (an existing .NET has it)", flush=True)
+            print(f"  adding the {kind} {ver} runtime (the old .NET had it)", flush=True)
             subprocess.run([*base, flag["runtime"], kind, flag["channel"], ver], check=True)
         dest = place(ctx, pid, staging)
         expose(ctx, dest, dest, command)
@@ -982,7 +991,7 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
         v = installed_version(path, prog.get("version_args", ["--version"]))
         print(f"  installed {prog['name']} {version_text(v)}")
     elif not ctx.test_mode:
-        print(f"  note: {prog['command']} isn't on PATH yet; open a new terminal")
+        print(f"  {prog['command']} isn't on PATH yet: open a new terminal")
 
 
 def linux_package_manager() -> str | None:
@@ -1058,7 +1067,7 @@ def run_admin_batch(ctx: Context) -> bool:
         body = text.split("**********************", 2)[-1] if "****" in text else text
         print("\n".join("  " + l for l in body.strip().splitlines()[:200]))
     if result.returncode != 0:
-        print("  The administrator prompt was declined or failed; those steps didn't run.")
+        print("  admin prompt declined or failed: skipped")
         return False
     refresh_path_from_registry()
     return True

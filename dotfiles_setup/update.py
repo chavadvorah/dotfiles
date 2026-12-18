@@ -20,8 +20,9 @@ from pathlib import Path
 
 from . import installers as inst
 from .installers import WINDOWS, Context, version_text
-from .items import (Item, catalog_programs, detect_program, interactive, method_needs,
-                    program_item, run_items, update_deps)
+from .items import (Item, catalog_programs, check_result, detect_program, interactive,
+                    method_needs, program_item, run_items, update_deps)
+from .progress import Live
 
 PACKAGES = "Packages and plugins"
 
@@ -48,7 +49,7 @@ def _outdated_program(ctx: Context, prog: dict, spec: dict, info: dict,
         if not newer:
             return None
         item.methods, item.method_keys, item.method = ["nvm"], ["nvm"], 0
-        item.note = "nvm install lts + nvm use lts; then removes Node installs nvm doesn't manage"
+        item.note = "nvm install lts, nvm use lts; Node installs outside nvm are removed"
     elif origin.kind in ("winget", "choco") and not {"release", "build"} & set(spec):
         # Nothing upstream to download: its package manager updates it in place
         table = inst.winget_upgrades(ctx) if origin.kind == "winget" else inst.choco_upgrades(ctx)
@@ -58,12 +59,12 @@ def _outdated_program(ctx: Context, prog: dict, spec: dict, info: dict,
         newer = True
         v, latest = inst.version_tuple(found[0]), inst.version_tuple(found[1])
         item.methods, item.method_keys, item.method = [f"{origin.kind} upgrade"], ["upgrade"], 0
-        item.note = f"{origin.kind} upgrades {origin.ident} where it is"
+        item.note = f"{origin.kind} upgrade {origin.ident}, in place"
     elif not newer:
         return None
     elif origin.kind != "dotfiles":
-        item.note = (f"Moves it into the dotfiles folder from upstream, then removes the "
-                     f"{origin.text()} copy" + (" · " + item.note if item.note else ""))
+        item.note = (f"New copy in the dotfiles folder; the {origin.text()} copy is removed"
+                     + (" · " + item.note if item.note else ""))
     item.status = f"{version_text(v)} → {version_text(latest)}{where}"
     item.tone, item.checked, item.locked = "update", True, False
     return item
@@ -84,10 +85,8 @@ def system_item(behind: list[str]) -> Item | None:
     else:
         return None
     item = Item(key="system", group="System", label=label, tone="update", checked=True)
-    item.status = (f"{len(behind)} of your programs are behind upstream" if behind
-                   else "updates every installed package")
-    item.note = ("Updates every installed package; runs first"
-                 + (". Behind upstream: " + ", ".join(behind) if behind else ""))
+    item.status = f"{len(behind)} programs behind upstream" if behind else "all packages"
+    item.note = "Runs first" + (". Behind: " + ", ".join(behind) if behind else "")
 
     def run(it, c):
         yes = getattr(c, "assume_yes", False)
@@ -145,7 +144,7 @@ def package_items(ctx: Context, catalog: dict) -> list[Item]:
     items = []
     for key, label, cmds in found:
         it = Item(key=f"pkgs-{key}", group=PACKAGES, label=label, tone="update", checked=True,
-                  status="updates what's installed", note=" · ".join(" ".join(c) for c in cmds))
+                  status="all installed", note=" · ".join(" ".join(c) for c in cmds))
 
         def run(i, c, cmds=cmds, key=key):
             for cmd in cmds:
@@ -161,11 +160,11 @@ def nvim_update_item() -> Item | None:
         return None
     it = Item(key="nvim-update", group=PACKAGES, label="Neovim plugins", tone="update", checked=True,
               status="newest versions (:Lazy update)",
-              note="Rewrites lazy-lock.json; run `dotfiles save` to keep the new versions in the repo")
+              note="Rewrites lazy-lock.json; `dotfiles save` keeps it")
 
     def run(i, c):
         interactive(c, ["nvim", "--headless", "+Lazy! update", "+qa"], "plugins")
-        print("  lazy-lock.json has the new versions: run `dotfiles save` to keep them in the repo")
+        print("  lazy-lock.json changed: `dotfiles save` keeps it")
     it.run = run
     return it
 
@@ -180,31 +179,57 @@ def claude_update_item(ctx: Context) -> Item | None:
     plugins = [p for p, on in settings.get("enabledPlugins", {}).items() if on]
     it = Item(key="claude-update", group=PACKAGES, label="Claude Code + plugins", tone="update",
               checked=True, status=f"Claude Code and {len(plugins)} plugins",
-              note="claude update; refreshes the plugin marketplaces; updates " + (", ".join(plugins) or "no plugins"))
+              note="claude update, marketplaces, plugins: " + (", ".join(plugins) or "none"))
 
     def run(i, c):
         interactive(c, ["claude", "update"], "Claude Code")
         interactive(c, ["claude", "plugin", "marketplace", "update"], "the plugin marketplaces")
         for p in plugins:
             interactive(c, ["claude", "plugin", "update", p], "plugins")
-        print("  Restart Claude Code to use the updated plugins")
+        print("  restart Claude Code to load the new plugins")
     it.run = run
     return it
 
 
+def _check(ctx: Context, prog: dict, spec: dict, behind_system: list):
+    info = detect_program(ctx, prog, spec)
+    return info, _outdated_program(ctx, prog, spec, info, behind_system)
+
+
+def _check_result(prog: dict):
+    def word(value) -> tuple[str, str]:
+        info, item = value
+        if not item:
+            return check_result(prog, info)
+        tone = "error" if info.get("broken") else "update"
+        return f"{prog['name']} {' '.join(item.status.split())}", tone
+    return word
+
+
 def update_items(ctx: Context, catalog: dict) -> list[Item]:
     programs = catalog_programs(ctx, catalog)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
-        infos = list(pool.map(lambda ps: detect_program(ctx, *ps), programs))
-        if WINDOWS:  # read the package lists once, in the background
-            for f in (inst.winget_installed, inst.choco_installed, inst.winget_upgrades, inst.choco_upgrades):
-                pool.submit(f, ctx)
     behind_system: list[str] = []
-    chosen = []
-    for (prog, spec), info in zip(programs, infos):
-        it = _outdated_program(ctx, prog, spec, info, behind_system)
-        if it:
-            chosen.append((it, spec))
+    lists = []
+    if WINDOWS:  # read the package lists once; program checks wait for them
+        if shutil.which("winget"):
+            lists += [("winget packages", "installed", inst.winget_installed),
+                      ("winget upgrades", "available", inst.winget_upgrades)]
+        if shutil.which("choco"):
+            lists += [("Chocolatey packages", "installed", inst.choco_installed),
+                      ("Chocolatey upgrades", "available", inst.choco_upgrades)]
+    with Live("Checking for updates") as live, concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        live.expect(len(lists) + len(programs) + 1)
+        for label, word, f in lists:
+            pool.submit(live.task, label, f, ctx,
+                        result=lambda d, l=label, w=word: (f"{l}: {len(d)} {w}", "ok"))
+        found = list(pool.map(lambda ps: live.task(
+            ps[0]["name"], _check, ctx, *ps, behind_system, result=_check_result(ps[0])), programs))
+        packages = pool.submit(live.task, "package tools", package_items, ctx, catalog,
+                               result=lambda its: ("Package tools: " + (", ".join(i.label for i in its)
+                                                                        or "none"), "ok"))
+        package_list = packages.result()
+    infos = [info for info, _ in found]
+    chosen = [(it, spec) for ((_, spec), (_, it)) in zip(programs, found) if it]
     # Toolchains a chosen method needs, when they're missing (e.g. building
     # Neovim needs CMake): listed too, so update_deps can check them
     needed = {n for it, spec in chosen for ids in method_needs(spec).values() for n in ids}
@@ -217,13 +242,12 @@ def update_items(ctx: Context, catalog: dict) -> list[Item]:
     order = {p["id"]: n for n, (p, _) in enumerate(programs)}  # checklist order
     items = [x for x in [system_item(behind_system)] if x]
     items += sorted([it.finalize() for it, _ in chosen] + deps, key=lambda i: order[i.key])
-    items += package_items(ctx, catalog)
+    items += package_list
     items += [x for x in (nvim_update_item(), claude_update_item(ctx)) if x]
     return items
 
 
 def run_update(ctx: Context, catalog: dict, assume_yes: bool, list_only: bool) -> int:
-    print("Checking what's installed and what's newer ...", flush=True)
     inst.add_user_bin_to_path(ctx)
     inst.refresh_path_from_registry()
     items = update_items(ctx, catalog)

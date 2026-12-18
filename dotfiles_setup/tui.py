@@ -6,6 +6,7 @@ Enter = run, q or Esc = cancel.
 """
 
 import os
+import re
 import shutil
 import sys
 
@@ -14,7 +15,7 @@ import sys
 if os.name == "nt":
     import msvcrt
 
-    def _enable_vt() -> None:
+    def enable_vt() -> None:
         # Turn on ANSI escape handling in the Windows console
         import ctypes
         kernel32 = ctypes.windll.kernel32
@@ -25,7 +26,7 @@ if os.name == "nt":
 
     class _Keys:
         def __enter__(self):
-            _enable_vt()
+            enable_vt()
             return self
 
         def __exit__(self, *exc):
@@ -40,6 +41,9 @@ else:
     import select
     import termios
     import tty
+
+    def enable_vt() -> None:
+        pass
 
     class _Keys:
         def __enter__(self):
@@ -69,8 +73,24 @@ RESET, BOLD, DIM, REV = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[7m"
 GREEN, YELLOW, CYAN, RED = "\x1b[32m", "\x1b[33m", "\x1b[36m", "\x1b[31m"
 
 
-def _fit(text: str, width: int) -> str:
-    return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
+_ANSI = re.compile(r"(\x1b\[[0-9;?]*[A-Za-z])")
+
+
+def fit(text: str, width: int) -> str:
+    """Cuts text to `width` visible characters (colour codes don't count)."""
+    if len(_ANSI.sub("", text)) <= width:
+        return text
+    out, left = [], max(width - 1, 0)
+    for part in _ANSI.split(text):
+        if _ANSI.fullmatch(part):
+            out.append(part)
+        elif left > 0:
+            out.append(part[:left])
+            left -= len(part[:left])
+    return "".join(out) + "…" + RESET
+
+
+_fit = fit
 
 
 def checklist(items, title: str, on_change=None) -> bool:

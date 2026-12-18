@@ -14,6 +14,7 @@ from typing import Callable
 
 from . import installers as inst
 from .installers import WINDOWS, Context, SetupError, version_text
+from .progress import Live
 from .tui import checklist
 
 ACCOUNTS = "Accounts and Claude Code"
@@ -89,6 +90,28 @@ def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
     return info
 
 
+def check_result(prog: dict, info: dict) -> tuple[str, str]:
+    """The progress line for one program check, and its tone."""
+    name, v, latest = prog["name"], info["version"], info["latest"]
+    if info.get("broken"):
+        return f"{name} won't start", "error"
+    if not info["path"]:
+        return f"{name} not found", "missing"
+    if latest and v and v < latest:
+        return f"{name} {version_text(v)} found, {version_text(latest)} available", "update"
+    unknown = " (latest unknown)" if info["error"] else ""
+    return (f"{name} {version_text(v)} found{unknown}" if v else f"{name} found"), "ok"
+
+
+def item_result(value) -> tuple[str, str]:
+    """The progress line for a non-program check (an Item, or a list of them)."""
+    if isinstance(value, list):
+        on = sum(i.tone == "ok" for i in value)
+        group = value[0].group if value else "Settings"
+        return f"{group}: {on} of {len(value)} on", "ok" if on == len(value) else "missing"
+    return f"{value.label}: {value.status}", value.tone
+
+
 def where_from(ctx: Context, path: str | None) -> str:
     if not path or not os.path.isabs(path):
         return f"  ({path})" if path else ""
@@ -158,25 +181,25 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     if "build" in spec:
         needs = ", ".join(spec["build"].get("needs", [])) or "nothing extra"
         what = f"the {spec['build']['branch']} branch" if spec["build"].get("branch") else "the latest tag"
-        notes.append(f"build: compile {what} from github.com/{prog['repo']} (needs {needs})")
+        notes.append(f"build: {what} of {prog['repo']}, needs {needs}")
     if info["release"] and info["release"][1]:
         notes.append(f"release: {info['release'][1]}")
     if "via" in spec:
         (tool, packages), = spec["via"].items()
-        notes.append(f"{tool}: installs {packages}")
+        notes.append(f"{tool}: {packages}")
     if item.tone == "update":
-        notes.append("removes the older copy once the new one works")
+        notes.append("the old copy is removed after the install")
     if info["error"]:
         notes.append(f"version check failed: {info['error']}")
     if info.get("broken"):
-        notes.insert(0, f"it fails with: {info['broken']}")
+        notes.insert(0, info["broken"])
     item.note = " · ".join(notes)
 
     def run(it: Item, c: Context) -> None:
         method = it.method_keys[it.method]
         # An earlier item may have brought it along (LuaRocks comes with Lua on Windows)
         if not info["path"] and not c.test_mode and shutil.which(prog["command"]):
-            print(f"  already installed ({shutil.which(prog['command'])}), with another item")
+            print(f"  already installed by another item: {shutil.which(prog['command'])}")
             return
         if method == "release":
             if not info["release"] and not (spec["release"].get("source")):
@@ -216,7 +239,7 @@ def font_item(ctx: Context, catalog: dict) -> Item:
              Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"] if WINDOWS else
             [ctx.home / ".local" / "share" / "fonts", Path("/usr/share/fonts")])
     item = Item(key="font", group="Editor setup", label=f"{font.get('name', 'Nerd')} Nerd Font",
-                note="For Windows Terminal and the prompt's icons (oh-my-posh font install)")
+                note="Terminal and prompt icons (oh-my-posh font install)")
     if inst.WSL:  # the terminal runs on Windows and draws with Windows' fonts
         item.status, item.tone, item.locked, item.checked = "not needed in WSL", "ok", True, False
         return item
@@ -239,9 +262,9 @@ def nvim_plugins_item(ctx: Context) -> Item:
         wanted = {}
     missing = [name for name in wanted if not (data / "lazy" / name).exists()]
     item = Item(key="nvim-plugins", group="Editor setup", label="Neovim plugins",
-                note="Installs the plugin versions pinned in lazy-lock.json (:Lazy restore)")
+                note="Versions pinned in lazy-lock.json (:Lazy restore)")
     if not wanted:
-        item.status, item.tone = "no lazy-lock.json yet (run install first)", "missing"
+        item.status, item.tone = "no lazy-lock.json (run install)", "missing"
     elif missing:
         item.status, item.tone, item.checked = f"{len(missing)} of {len(wanted)} missing", "missing", True
     else:
@@ -257,7 +280,7 @@ def git_identity_item(ctx: Context, identity_file: Path, set_identity: Callable)
         return inst.run_quiet(["git", "config", "--file", str(identity_file), "--get", key]).strip()
     name, email = (get("user.name"), get("user.email")) if shutil.which("git") else ("", "")
     item = Item(key="git-identity", group=ACCOUNTS, label="Git name and email",
-                note=f"Asks for them and saves them in {identity_file} (not in the repo)")
+                note=f"Saved in {identity_file}, outside the repo")
     if name and email:
         item.status, item.tone = f"{name} <{email}>", "ok"
     else:
@@ -276,8 +299,8 @@ def ssh_item(ctx: Context) -> Item:
     ssh = ctx.home / ".ssh"
     keys = [p for p in ssh.glob("id_*") if not p.name.endswith(".pub")] if ssh.exists() else []
     item = Item(key="ssh", group=ACCOUNTS, label="SSH key for GitHub",
-                note="Creates ~/.ssh/id_ed25519 (asks for an optional passphrase); "
-                     "uploads it with gh if you're signed in, else copies it for you to paste")
+                note="Creates ~/.ssh/id_ed25519; uploads it with gh if signed in, "
+                     "else copies it to the clipboard")
     if keys:
         item.status, item.tone, item.locked = f"{keys[0].name} exists", "ok", True
     else:
@@ -293,7 +316,7 @@ def ssh_item(ctx: Context) -> Item:
         title = f"{platform.node()} (dotfiles)"
         if shutil.which("gh") and subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0:
             subprocess.run(["gh", "ssh-key", "add", str(pub), "--title", title], check=True)
-            print("  uploaded the public key to GitHub")
+            print("  public key uploaded to GitHub")
             return
         text = pub.read_text()
         copier = (["clip"] if WINDOWS else
@@ -301,15 +324,14 @@ def ssh_item(ctx: Context) -> Item:
         if copier:
             subprocess.run(copier, input=text, text=True)
             print("  public key copied to the clipboard")
-        print(f"  {text.strip()}\n  Add it at https://github.com/settings/ssh/new "
-              "(or sign in to GitHub below, which offers to upload it)")
+        print(f"  {text.strip()}\n  Add it at https://github.com/settings/ssh/new")
     item.run = run
     return item
 
 
 def gh_login_item(ctx: Context) -> Item:
     item = Item(key="gh-login", group=ACCOUNTS, label="GitHub sign-in",
-                note="gh auth login: signs in to GitHub (choose SSH to upload your key)")
+                note="gh auth login (pick SSH to upload your key)")
     if shutil.which("gh") and subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0:
         item.status, item.tone, item.locked = "signed in", "ok", True
     else:
@@ -320,7 +342,7 @@ def gh_login_item(ctx: Context) -> Item:
 
 def claude_login_item(ctx: Context) -> Item:
     item = Item(key="claude-login", group=ACCOUNTS, label="Claude sign-in",
-                note="claude auth login: opens your browser to sign in")
+                note="claude auth login (opens the browser)")
     status = {}
     if shutil.which("claude"):
         try:
@@ -349,7 +371,7 @@ def claude_plugins_item(ctx: Context, catalog: dict) -> Item:
             pass
     missing = [p for p in wanted if p not in installed]
     item = Item(key="claude-plugins", group=ACCOUNTS, label="Claude plugins",
-                note="Installs the plugins settings.json enables: " + (", ".join(wanted) or "none"))
+                note="Enabled in settings.json: " + (", ".join(wanted) or "none"))
     if not wanted:
         item.status, item.tone, item.locked = "none enabled", "ok", True
     elif missing:
@@ -389,7 +411,7 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
     git_long = inst.run_quiet(["git", "config", "--get", "core.longpaths"]).strip() == "true"
     on = reg(HKLM, fs, "LongPathsEnabled") == 1 and git_long
     it = Item(key="long-paths", group=group, label="Long paths",
-              note="Windows LongPathsEnabled (admin) + git core.longpaths, so deep folders don't fail")
+              note="LongPathsEnabled (admin) and git core.longpaths")
     it.status, it.tone, it.locked, it.checked = ("on", "ok", True, False) if on else ("off", "missing", False, True)
 
     def run_long(i, c):
@@ -404,7 +426,7 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
     adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
     on = reg(HKCU, adv, "HideFileExt") == 0 and reg(HKCU, adv, "Hidden") == 1
     it = Item(key="explorer", group=group, label="Explorer: extensions, hidden",
-              note="Shows file extensions and hidden files in File Explorer (sign out or restart Explorer to see it)")
+              note="Takes effect after Explorer restarts")
     it.status, it.tone, it.locked, it.checked = ("on", "ok", True, False) if on else ("off", "missing", False, True)
 
     def run_explorer(i, c):
@@ -420,7 +442,7 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
     dev = r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
     on = reg(HKLM, dev, "AllowDevelopmentWithoutDevLicense") == 1
     it = Item(key="dev-mode", group=group, label="Developer Mode",
-              note="Lets programs create symlinks without admin (admin to turn on)")
+              note="Symlinks without admin (turning it on needs admin)")
     it.status, it.tone, it.locked, it.checked = ("on", "ok", True, False) if on else ("off", "missing", False, True)
     it.run = lambda i, c: c.queue_admin(
         "Turn on Developer Mode",
@@ -434,7 +456,7 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
         distros = raw.decode("utf-16-le", errors="ignore").replace("\0", "")
     on = "archlinux" in distros.lower()
     it = Item(key="wsl", group=group, label="WSL + Arch Linux",
-              note="wsl --install -d archlinux (admin; may need a reboot, then run `wsl -d archlinux`)")
+              note="Admin; may need a reboot")
     it.status, it.tone, it.locked, it.checked = ("installed", "ok", True, False) if on else ("not installed", "missing", False, False)
     it.run = lambda i, c: c.queue_admin("Install WSL with Arch Linux", "wsl --install -d archlinux --no-launch")
     items.append(it)
@@ -474,10 +496,17 @@ def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: 
     }
     if WINDOWS:
         makers["windows"] = (windows_items, ctx, identity_file)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
-        infos = list(pool.map(lambda ps: detect_program(ctx, *ps), programs))
-        futures = {k: pool.submit(*m) for k, m in makers.items()
-                   if not only or k in only or k == "windows"}
+    labels = {"font": "Nerd Font", "nvim-plugins": "Neovim plugins", "git-identity": "git identity",
+              "ssh": "SSH key", "gh-login": "GitHub sign-in", "claude-login": "Claude sign-in",
+              "claude-plugins": "Claude plugins", "windows": "Windows settings"}
+    chosen = {k: m for k, m in makers.items() if not only or k in only or k == "windows"}
+    with Live("Checking programs and accounts") as live, concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        live.expect(len(programs) + len(chosen))
+        infos = list(pool.map(lambda ps: live.task(
+            ps[0]["name"], detect_program, ctx, *ps,
+            result=lambda info, p=ps[0]: check_result(p, info)), programs))
+        futures = {k: pool.submit(live.task, labels[k], *m, result=item_result)
+                   for k, m in chosen.items()}
         extra = {k: f.result() for k, f in futures.items()}
 
     prog_items = [program_item(ctx, p, s, info) for (p, s), info in zip(programs, infos)]
@@ -521,7 +550,7 @@ def update_deps(items: list[Item]) -> None:
             i.checked, i.note = i.default_checked, i.base_note
         if i.key in needed and i.tone == "missing":  # (installed but old is fine)
             i.forced = i.locked = i.checked = True
-            i.note = "Needed to install " + ", ".join(needed[i.key])
+            i.note = "Needed for " + ", ".join(needed[i.key])
 
 
 def print_table(items: list[Item]) -> None:
@@ -552,14 +581,13 @@ def stdin_is_terminal() -> bool:
 def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable,
               assume_yes: bool, list_only: bool, only: set | None = None,
               prefer: str | None = None) -> int:
-    print("Checking what's installed and the latest versions ...", flush=True)
     inst.add_user_bin_to_path(ctx)
     inst.refresh_path_from_registry()  # (a terminal opened before the last install)
     items = build_items(ctx, catalog, identity_file, set_identity, only)
     if only:
         unknown = only - {i.key for i in items}
         if unknown:
-            print(f"  (not on this OS's checklist: {', '.join(sorted(unknown))})")
+            print(f"Not available here: {', '.join(sorted(unknown))}")
         select_only(items, only, prefer)
     update_deps(items)
     return run_items(ctx, items, "dotfiles setup", assume_yes, list_only)
@@ -574,10 +602,10 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     if not assume_yes:
         if not stdin_is_terminal():
             print_table(items)
-            print("\nRun this in a terminal to choose, or pass --yes to run the checked items.")
+            print("\nNot a terminal: pass --yes to run the checked items.")
             return 1
         if not checklist(items, title, on_change=update_deps):
-            print("Cancelled; nothing was changed.")
+            print("Cancelled.")
             return 1
     chosen = [i for i in items if i.checked]
     if not chosen:
@@ -604,5 +632,5 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     if ctx.admin_lines and not admin_ok:
         print("  ✗ admin steps didn't run")
     if WINDOWS and not ctx.test_mode:
-        print("\nOpen a new terminal to pick up PATH changes.")
+        print("\nOpen a new terminal for the PATH changes.")
     return 0 if all(o == "done" for _, o in results) and admin_ok else 1
