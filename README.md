@@ -91,13 +91,19 @@ tools, shell tools (Linux), language toolchains and language servers (for
 email, SSH key, GitHub and Claude sign-in, Claude plugins) and, on Windows,
 system settings (long paths, Explorer, Developer Mode, WSL).
 
-- Missing things start checked, except language toolchains and servers;
-  outdated ones are offered, unchecked; things that are fine are shown with a
-  ✓ and can't be selected.
-- Keys: ↑/↓ or j/k move, space checks, ←/→ or h/l change how a program is
-  installed (**build** from the latest git tag, download the **release**, the
-  package manager, or another tool such as npm, uv, dotnet, go, rustup, ghcup,
-  opam, cs or luarocks), `a`/`n` all/none, Enter runs, q quits.
+- Marks: `[+]` install, `[↑]` upgrade (or reinstall a broken one), `[✓]`
+  installed, kept, `[✗]` remove (red), `[ ]` nothing. Missing things start
+  at `[+]`, except language toolchains and servers; outdated ones at `[✓]`.
+- Keys: ↑/↓ or j/k move, Space cycles an item's marks (remove always last),
+  ←/→ or h/l change how a program is installed (**build** from the latest git
+  tag, download the **release**, the package manager, or another tool such
+  as npm, uv, dotnet, go, rustup, ghcup, opam, cs or luarocks), `a`/`n` all
+  or no installs and upgrades, Enter runs, q quits. Pasted text is ignored.
+- Removing goes through what installed it: dotfiles' own copies are deleted
+  with their PATH entries and links; winget and Chocolatey uninstall in the
+  admin prompt; pacman, apt, npm, uv, ... their own uninstall. Sign-ins sign
+  out, Windows settings turn off. The SSH key, WSL, the font, the git
+  identity, VS Build Tools and Windows Terminal can't be removed here.
 - Building needs compilers (VS Build Tools, CMake, Rust, Go …); checking a
   build checks its toolchains too, and checking an npm/uv/... install checks
   that tool when it's missing.

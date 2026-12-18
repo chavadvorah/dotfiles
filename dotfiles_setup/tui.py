@@ -1,8 +1,8 @@
 """A small full-screen checklist for the terminal (no extra libraries).
 
-Keys: Up/Down or j/k move, Space toggles, Left/Right or h/l change the
-source (release / build / ...), a = check all, n = uncheck all,
-Enter = run, q or Esc = cancel.
+Keys: Up/Down or j/k move, Space cycles the item's marks (+ ↑ ✓ ✗), Left/Right
+or h/l change the source (release / build / ...), a / n = all / no installs
+and upgrades, Enter = run, q or Esc = cancel.
 """
 
 import os
@@ -151,16 +151,19 @@ def checklist(items, title: str, on_change=None) -> bool:
         elif row_index >= top + body:
             top = row_index - body + 1
         lines = [f"{BOLD}{_fit(title, width)}{RESET}",
-                 f"{DIM}{_fit('Space toggle  ←/→ source  a all  n none  Enter run  q quit', width)}{RESET}"]
+                 f"{DIM}{_fit('Space cycle: + install  ↑ upgrade  ✓ keep  ✗ remove   ←/→ source'
+                              '   a all  n none  Enter run  q quit', width)}{RESET}"]
         for i in range(top, min(top + body, len(rows))):
             kind, value = rows[i]
             if kind == "group":
                 lines.append(f"{CYAN}{BOLD}{_fit(value, width)}{RESET}")
                 continue
             item = value
-            box = "[x]" if item.checked else "[ ]"
-            if item.locked:
-                box = f"{GREEN}[✓]{RESET}" if item.tone == "ok" else f"{DIM}[x]{RESET}"
+            mark = item.mark()
+            box = {"✗": f"{RED}[✗]{RESET}", "↑": f"{YELLOW}[↑]{RESET}", "✓": f"{GREEN}[✓]{RESET}",
+                   "+": f"{GREEN}[+]{RESET}"}.get(mark, f"[{mark}]")
+            if item.locked and mark != "✓":
+                box = f"{DIM}[{mark}]{RESET}"  # (needed by another item: can't change)
             source = ""
             if len(item.methods) > 1:
                 source = "  ".join(
@@ -199,19 +202,19 @@ def checklist(items, title: str, on_change=None) -> bool:
                     cursor = max(cursor - 1, 0)
                 elif key in ("down", "j"):
                     cursor = min(cursor + 1, len(selectable) - 1)
-                elif key == "space" and not item.locked:
-                    item.checked = not item.checked
+                elif key == "space":
+                    item.cycle()
                 elif key in ("left", "h") and len(item.methods) > 1:
                     item.method = (item.method - 1) % len(item.methods)
-                    item.checked = item.checked or not item.locked
+                    item.pick_method()
                 elif key in ("right", "l") and len(item.methods) > 1:
                     item.method = (item.method + 1) % len(item.methods)
-                    item.checked = item.checked or not item.locked
-                elif key == "a":
+                    item.pick_method()
+                elif key == "a":  # install/upgrade everything; marked removals stay
                     for _, it in (r for r in rows if r[0] == "item"):
-                        if not it.locked and it.tone != "ok":
+                        if not it.locked and it.tone != "ok" and not it.removing:
                             it.checked = True
-                elif key == "n":
+                elif key == "n":  # no installs/upgrades; marked removals stay
                     for _, it in (r for r in rows if r[0] == "item"):
                         if not it.locked:
                             it.checked = False

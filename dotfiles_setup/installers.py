@@ -78,6 +78,7 @@ class Context:
         self.lists: dict = {}       # package-manager listings, read once per run
         self.apt_updated = False
         self.removed_dirs: set[str] = set()  # folders old copies were removed from
+        self.assume_yes = False              # --yes: package managers don't ask either
 
     def queue_admin(self, description: str, powershell: str, last: bool = False) -> None:
         """last: run after every other admin step (removing the PowerShell
@@ -992,6 +993,137 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
         print(f"  installed {prog['name']} {version_text(v)}")
     elif not ctx.test_mode:
         print(f"  {prog['command']} isn't on PATH yet: open a new terminal")
+
+
+# ─── Removing ───────────────────────────────────────────────────────────────
+
+def _delete(ctx: Context, path: Path) -> None:
+    if ctx.test_mode:
+        print(f"  (test mode) would delete {path}")
+        return
+    if path.is_dir() and not path.is_symlink():
+        # Renamed first, so a program in use fails here and nothing is half-deleted
+        trash = path.with_name(f".{path.name}.removing")
+        shutil.rmtree(trash, ignore_errors=True)
+        try:
+            path.rename(trash)
+        except OSError as e:
+            raise SetupError(f"can't remove {path} (is it running?): {e}")
+        shutil.rmtree(trash, ignore_errors=True)
+    else:
+        path.unlink()
+    print(f"  deleted {path}")
+
+
+def remove_user_path(ctx: Context, under: Path) -> None:
+    """Drops user PATH entries inside a folder (Windows)."""
+    if not WINDOWS or ctx.test_mode:
+        return
+    import winreg
+    root = str(under).rstrip("\\").lower()
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return
+        parts = [p for p in value.split(";") if p]
+        keep = [p for p in parts if not os.path.expandvars(p).rstrip("\\").lower().startswith(root)]
+        if len(keep) == len(parts):
+            return
+        winreg.SetValueEx(key, "Path", 0, kind, ";".join(keep))
+    broadcast_environment_change()
+    for p in parts:
+        if p not in keep:
+            print(f"  removed from your PATH: {p}")
+
+
+def _package_name(tool: str, spec_name: str) -> str:
+    """The name to uninstall by: no version or extras (ruff==0.5, pkg@1.2, x[cli])."""
+    if tool == "npm" and spec_name.rfind("@") > 0:
+        return spec_name[:spec_name.rfind("@")]
+    return re.split(r"[\[=<>~!@ ]", spec_name)[0]
+
+
+def uninstall_via(ctx: Context, prog: dict, spec: dict, path: Path, version) -> None:
+    (tool, packages), = spec["via"].items()
+    names = [_package_name(tool, p) for p in packages.split()]
+    if tool == "go":  # no uninstall: `go install` only wrote the binary
+        _delete(ctx, path)
+        return
+    if not shutil.which(tool):
+        raise SetupError(f"{tool} isn't on PATH; it's needed to remove {prog['name']}")
+    if tool == "npm":
+        prefix = [] if WINDOWS else ["--prefix", str(ctx.home / ".local")]
+        cmds = [["npm", "uninstall", "-g", *prefix, *names]]
+    elif tool == "uv":
+        cmds = [["uv", "tool", "uninstall", *names]]
+    elif tool == "dotnet":
+        cmds = [["dotnet", "tool", "uninstall", "--global", n] for n in names]
+    elif tool == "rustup":
+        cmds = [["rustup", "component", "remove", *names]]
+    elif tool == "ghcup":
+        cmds = [["ghcup", "rm", n, version_text(version)] for n in names]
+    elif tool == "opam":
+        cmds = [["opam", "remove", "--yes", *names]]
+    elif tool == "cs":
+        cmds = [["cs", "uninstall", *names]]
+    elif tool == "luarocks":
+        cmds = [["luarocks", "remove", "--local", n] for n in names]
+    else:
+        raise SetupError(f"unknown install tool {tool!r}")
+    for cmd in cmds:
+        ctx.system(cmd, f"removing with {tool}")
+
+
+def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=None) -> None:
+    """Removes the copy of a program that runs now, through what installed it."""
+    p = Path(path)
+    o = detect_origin(ctx, spec, path)
+    name = prog["name"]
+    last = prog["id"] == "pwsh"  # (may be running this)
+    if o.kind == "dotfiles":
+        dest = ctx.root / prog["id"]
+        if not WINDOWS and ctx.linkdir.exists():
+            for link in ctx.linkdir.iterdir():
+                try:
+                    if link.is_symlink() and dest in Path(os.path.realpath(link)).parents:
+                        _delete(ctx, link)
+                except OSError:
+                    pass
+        remove_user_path(ctx, dest)
+        _delete(ctx, dest)
+    elif o.kind == "winget":
+        for pid in winget_match(ctx, spec) or [o.ident]:
+            ctx.queue_admin(f"Remove {name} (winget {pid})",
+                            f"winget uninstall --id {pid} -e --silent --accept-source-agreements "
+                            "--disable-interactivity", last)
+        ctx.removed_dirs.add(str(p.parent).rstrip("\\").lower())
+    elif o.kind == "choco":
+        ctx.queue_admin(f"Remove {name} (Chocolatey {o.ident})",
+                        f"choco uninstall {o.ident} -y --no-progress", last)
+        ctx.removed_dirs.add(str(p.parent).rstrip("\\").lower())
+    elif o.kind == "pacman":
+        # (an AUR package shows as pacman's too; pacman removes both)
+        yes = ["--noconfirm"] if ctx.assume_yes else []
+        ctx.system(["sudo", "pacman", "-Rs", *yes, o.ident], f"removing {name}")
+    elif o.kind == "apt":
+        yes = ["-y"] if ctx.assume_yes else []
+        ctx.system(["sudo", "apt-get", "remove", *yes, o.ident], f"removing {name}")
+    elif o.kind == "nvm":
+        if not version:
+            raise SetupError("its version is unknown; remove it with `nvm uninstall <version>`")
+        ctx.system(["nvm", "uninstall", version_text(version)], f"removing Node {version_text(version)}")
+    elif "via" in spec:
+        uninstall_via(ctx, prog, spec, p, version)
+    elif o.kind == "file":
+        for f in [p] + [p.with_name(c + EXE) for c in prog.get("companions", [])]:
+            if f.exists():
+                _delete(ctx, f)
+    elif o.ident.startswith("Git's folder"):
+        raise SetupError("it's part of Git for Windows")
+    else:
+        raise SetupError(f"can't tell what installed it ({o.ident or path}); remove it yourself")
 
 
 def linux_package_manager() -> str | None:

@@ -38,11 +38,50 @@ class Item:
     run: Callable | None = None
     default_checked: bool = False
     base_note: str = ""
+    installed: bool = False        # present now (a program on PATH, signed in, setting on)
+    remove: Callable | None = None  # removes it (None: can't be removed here)
+    removing: bool = False         # marked for removal (red ✗)
+    base_locked: bool = False
+
+    @property
+    def upgradable(self) -> bool:
+        """Installed, but outdated or broken: checking it reinstalls (↑)."""
+        return self.installed and self.tone != "ok"
+
+    def mark(self) -> str:
+        """+ install · ↑ upgrade · ✓ installed, kept · ✗ remove · blank: nothing."""
+        if self.removing:
+            return "✗"
+        if self.checked:
+            return "↑" if self.upgradable or self.tone == "update" else "+"
+        return "✓" if self.installed else " "
+
+    def cycle(self) -> None:
+        """Space: the next state this item can be in."""
+        if self.locked:
+            return
+        if not self.installed:
+            self.checked = not self.checked
+            return
+        keep, up, rm = (False, False), (True, False), (False, True)
+        # From where it started, the first press is never a removal
+        first = [up, keep] if self.default_checked else [keep, up]
+        states = [s for s in first if s != up or self.upgradable] + ([rm] if self.remove else [])
+        now = (self.checked, self.removing)
+        self.checked, self.removing = states[(states.index(now) + 1) % len(states)] if now in states else states[0]
+
+    def pick_method(self) -> None:
+        """←/→ changed the install method: that means install or upgrade it."""
+        if not self.locked and (not self.installed or self.upgradable):
+            self.checked, self.removing = True, False
 
     def finalize(self) -> "Item":
-        if self.tone == "ok" and self.locked:
+        self.installed = self.installed or self.tone == "ok"
+        if self.tone == "ok":
             self.checked = False
-        self.default_checked, self.base_note = self.checked, self.note
+        if self.installed and self.tone == "ok" and self.remove:
+            self.locked = False  # (can be marked for removal)
+        self.default_checked, self.base_note, self.base_locked = self.checked, self.note, self.locked
         return self
 
 
@@ -152,7 +191,13 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     if "via" in spec:
         label["via"] = next(iter(spec["via"]))
     item = Item(key=prog["id"], group=prog["group"], label=prog["name"],
-                methods=[label.get(m) or m for m in methods], method_keys=methods)
+                methods=[label.get(m) or m for m in methods], method_keys=methods,
+                installed=bool(info["path"]))
+    detect = prog.get("detect", "")
+    if info["path"] and detect != "vswhere" and not detect.startswith("appx:"):
+        # (VS Build Tools and Store apps: their own installers remove them)
+        path = info["path"]
+        item.remove = lambda it, c: inst.uninstall_program(c, prog, spec, path, info["version"])
     # Arch: its packages (official or AUR) are current, and `yay -Syu` keeps them so
     if label["pkg"] in ("pacman", "aur"):
         item.method = methods.index("pkg")
@@ -270,6 +315,9 @@ def nvim_plugins_item(ctx: Context) -> Item:
     else:
         item.status, item.tone, item.locked = f"all {len(wanted)} installed", "ok", True
     item.run = lambda it, c: interactive(c, ["nvim", "--headless", "+Lazy! restore", "+qa"], "plugins")
+    if (data / "lazy").exists():
+        item.installed = True
+        item.remove = lambda it, c: inst._delete(c, data / "lazy")
     return item
 
 
@@ -337,6 +385,8 @@ def gh_login_item(ctx: Context) -> Item:
     else:
         item.status, item.tone, item.checked = "signed out", "missing", True
     item.run = lambda it, c: interactive(c, ["gh", "auth", "login"], "GitHub sign-in")
+    item.remove = lambda it, c: interactive(c, ["gh", "auth", "logout", "--hostname", "github.com"],
+                                            "signing out")
     return item
 
 
@@ -354,6 +404,7 @@ def claude_login_item(ctx: Context) -> Item:
     else:
         item.status, item.tone, item.checked = "signed out", "missing", True
     item.run = lambda it, c: interactive(c, ["claude", "auth", "login"], "Claude sign-in")
+    item.remove = lambda it, c: interactive(c, ["claude", "auth", "logout"], "signing out")
     return item
 
 
@@ -391,6 +442,14 @@ def claude_plugins_item(ctx: Context, catalog: dict) -> Item:
                                    capture_output=True)
             interactive(c, ["claude", "plugin", "install", plugin], "plugins")
     item.run = run
+    present = [p for p in wanted if p in installed]
+    if present:
+        item.installed = True
+
+        def remove(it, c):
+            for plugin in present:
+                interactive(c, ["claude", "plugin", "uninstall", plugin], "plugins")
+        item.remove = remove
     return item
 
 
@@ -420,7 +479,13 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
         if not c.test_mode:
             identity_file.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["git", "config", "--file", str(identity_file), "core.longpaths", "true"], check=True)
-    it.run = run_long
+
+    def off_long(i, c):
+        c.queue_admin("Turn off long paths",
+                      f"Set-ItemProperty -Path 'HKLM:\\{fs}' -Name LongPathsEnabled -Value 0 -Type DWord")
+        if not c.test_mode:
+            subprocess.run(["git", "config", "--file", str(identity_file), "--unset", "core.longpaths"])
+    it.run, it.remove = run_long, off_long
     items.append(it)
 
     adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
@@ -436,7 +501,15 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
         with winreg.OpenKey(HKCU, adv, 0, winreg.KEY_WRITE) as key:
             winreg.SetValueEx(key, "HideFileExt", 0, winreg.REG_DWORD, 0)
             winreg.SetValueEx(key, "Hidden", 0, winreg.REG_DWORD, 1)
-    it.run = run_explorer
+
+    def off_explorer(i, c):  # Windows' defaults
+        if c.test_mode:
+            print("  (test mode) would set HideFileExt=1, Hidden=2")
+            return
+        with winreg.OpenKey(HKCU, adv, 0, winreg.KEY_WRITE) as key:
+            winreg.SetValueEx(key, "HideFileExt", 0, winreg.REG_DWORD, 1)
+            winreg.SetValueEx(key, "Hidden", 0, winreg.REG_DWORD, 2)
+    it.run, it.remove = run_explorer, off_explorer
     items.append(it)
 
     dev = r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock"
@@ -448,6 +521,9 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
         "Turn on Developer Mode",
         f"New-Item -Path 'HKLM:\\{dev}' -Force | Out-Null; "
         f"New-ItemProperty -Path 'HKLM:\\{dev}' -Name AllowDevelopmentWithoutDevLicense -Value 1 -PropertyType DWord -Force | Out-Null")
+    it.remove = lambda i, c: c.queue_admin(
+        "Turn off Developer Mode",
+        f"Set-ItemProperty -Path 'HKLM:\\{dev}' -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord")
     items.append(it)
 
     distros = ""
@@ -531,7 +607,7 @@ def select_only(items: list[Item], only: set, prefer: str | None) -> None:
             continue
         if prefer and prefer in i.method_keys:
             i.method = i.method_keys.index(prefer)
-        if not (i.tone == "ok" and i.locked):
+        if i.tone != "ok":
             i.checked = True
             i.default_checked = True
 
@@ -546,10 +622,13 @@ def update_deps(items: list[Item]) -> None:
                 needed.setdefault(n, []).append(i.label)
     for i in items:
         if i.forced and i.key not in needed:
-            i.forced = i.locked = False
+            i.forced, i.locked = False, i.base_locked
             i.checked, i.note = i.default_checked, i.base_note
-        if i.key in needed and i.tone == "missing":  # (installed but old is fine)
-            i.forced = i.locked = i.checked = True
+        # Missing (or broken): installed first. Marked for removal: kept.
+        # (installed but old is fine)
+        if i.key in needed and (i.tone == "missing" or i.removing):
+            i.forced = i.locked = True
+            i.checked, i.removing = i.tone == "missing", False
             i.note = "Needed for " + ", ".join(needed[i.key])
 
 
@@ -559,7 +638,7 @@ def print_table(items: list[Item]) -> None:
         if i.group != group:
             print(f"\n{i.group}")
             group = i.group
-        box = "[✓]" if i.tone == "ok" and i.locked else ("[x]" if i.checked else "[ ]")
+        box = f"[{i.mark()}]"
         method = i.methods[i.method] if i.methods else ""
         print(f"  {box} {i.label:<30} {i.status:<44} {method}")
 
@@ -607,7 +686,8 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         if not checklist(items, title, on_change=update_deps):
             print("Cancelled.")
             return 1
-    chosen = [i for i in items if i.checked]
+    # Removals first: a program moving to another source is reinstalled after
+    chosen = [i for i in items if i.removing] + [i for i in items if i.checked and not i.removing]
     if not chosen:
         print("Nothing selected.")
         return 0
@@ -618,11 +698,15 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         if cancelled:
             results.append((i, "not run"))
             continue
-        method = f" ({i.methods[i.method]})" if i.methods else ""
-        print(f"\n── {i.label}{method} " + "─" * max(0, 60 - len(i.label) - len(method)), flush=True)
+        if i.removing:
+            heading, step, done = f"Remove {i.label}", i.remove, "removed"
+        else:
+            method = f" ({i.methods[i.method]})" if i.methods else ""
+            heading, step, done = f"{i.label}{method}", i.run, "done"
+        print(f"\n── {heading} " + "─" * max(0, 60 - len(heading)), flush=True)
         try:
-            i.run(i, ctx)
-            results.append((i, "done"))
+            step(i, ctx)
+            results.append((i, done))
         except (SetupError, subprocess.CalledProcessError, OSError) as e:
             print(f"  failed: {e}")
             results.append((i, f"failed: {e}"))
@@ -636,11 +720,11 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
 
     print("\nSummary")
     for i, outcome in results:
-        print(f"  {'✓' if outcome == 'done' else '✗'} {i.label}: {outcome}")
+        print(f"  {'✓' if outcome in ('done', 'removed') else '✗'} {i.label}: {outcome}")
     if ctx.admin_lines and not admin_ok:
         print("  ✗ admin steps " + ("skipped" if cancelled else "didn't run"))
     if cancelled:
         return 130
     if WINDOWS and not ctx.test_mode:
         print("\nOpen a new terminal for the PATH changes.")
-    return 0 if all(o == "done" for _, o in results) and admin_ok else 1
+    return 0 if all(o in ("done", "removed") for _, o in results) and admin_ok else 1
