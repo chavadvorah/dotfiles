@@ -464,11 +464,15 @@ def self_update(root: Path, list_only: bool) -> int | None:
             else:
                 rebuilt = True
                 _say("binary: rebuilt", "ok")
-                install_command(root)
+                # A frozen binary reads its own code from its file, which is now
+                # the new build: it must not load anything more. The new binary
+                # puts itself on PATH when it reruns (cmd_update).
+                if not FROZEN:
+                    install_command(root)
     print()
     if list_only:
         return None
-    # Carry on with the new code
+    # Carry on with the new code (os.environ / subprocess: already loaded)
     env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
     if FROZEN and rebuilt:
         return subprocess.run([str(binary), *sys.argv[1:]], env=env).returncode
@@ -663,6 +667,8 @@ def cmd_update(root: Path, args) -> int:
         code = self_update(root, args.list)
         if code is not None:
             return code
+    elif FROZEN:
+        install_command(root)  # (the rebuilt binary, rerun by self_update)
     catalog = load_catalog(root / "programs.toml")
     return run_update(Context(placeholders(), os_key()), catalog, assume_yes=args.yes, list_only=args.list)
 
@@ -732,12 +738,14 @@ def cmd_build(root: Path, args) -> int:
     if not info.is_file() or info.read_text(encoding="utf-8") != text:
         info.write_text(text, encoding="utf-8")
 
-    # A running binary can't be overwritten on Windows, but can be renamed
+    # The old binary is moved aside, not overwritten: it may be running (Windows
+    # locks it), and comes back if the build fails
     target = root / "bin" / (name + EXE)
-    if target.exists() and _locked(target):
-        target.replace(target.with_name(target.name + f".{os.getpid()}.old"))
+    old = target.with_name(target.name + f".{os.getpid()}.old")
+    if target.exists():
+        target.replace(old)
 
-    subprocess.run([
+    result = subprocess.run([
         str(build_python), "-m", "PyInstaller", "--onefile", "--noconfirm", "--log-level", "WARN",
         "--name", name,
         "--distpath", str(root / "bin"),
@@ -747,7 +755,13 @@ def cmd_build(root: Path, args) -> int:
         "--add-data", f"{root / 'programs.toml'}{os.pathsep}.",
         "--hidden-import", "dotfiles_setup._build_info",
         str(root / "dotfiles.py"),
-    ], check=True)
+    ])
+    if result.returncode != 0 or not target.exists():
+        if old.exists() and not target.exists():
+            old.replace(target)
+        sys.exit("Build failed.")
+    if old.exists() and not _locked(old):
+        old.unlink()
     (root / "bin" / (name + ".commit")).write_text(commit + "\n", encoding="utf-8")
     print(f"Built bin/{name}{EXE}" + (f" (clones {url})" if url else ""))
     return 0
