@@ -28,6 +28,7 @@ import datetime
 import difflib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -582,8 +583,21 @@ class Parser(argparse.ArgumentParser):
     """Wrong input prints the same help as -h, then what was wrong."""
 
     def error(self, message: str):
+        # The help above already lists the choices: drop argparse's copy
+        message = re.sub(r" \(choose from .*\)$", "", message)
+        message = re.sub(r"^argument <command>: invalid choice: (.*)", r"unknown command \1", message)
+        message = re.sub(r"^argument ", "", message)
         self.print_help(sys.stderr)
         self.exit(2, f"\nerror: {message}\n")
+
+
+class HelpFormatter(argparse.HelpFormatter):
+    """Lists the commands without argparse's extra {a,b,c} line above them."""
+
+    def _format_action(self, action):
+        if isinstance(action, argparse._SubParsersAction):
+            return "".join(self._format_action(a) for a in action._get_subactions())
+        return super()._format_action(action)
 
 
 def main() -> int:
@@ -592,9 +606,11 @@ def main() -> int:
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
     sys.stderr.reconfigure(errors="replace")
     parser = Parser(
-        prog="dotfiles", description=__doc__.split("\n\n")[0],
-        epilog="Run with no command to see status.")
-    sub = parser.add_subparsers(dest="command")
+        prog="dotfiles", description=__doc__.split("\n\n")[0], formatter_class=HelpFormatter,
+        epilog="No command: status.")
+    sub = parser.add_subparsers(dest="command", title="commands", metavar="<command>")
+    p = sub.add_parser("help", help="show this help, or a command's")
+    p.add_argument("topic", nargs="?", metavar="command")
     sub.add_parser("status", help="show which files differ")
     sub.add_parser("diff", help="show differences line by line (repo -> real file)")
     p = sub.add_parser("save", help="copy real files into the repo and commit")
@@ -610,7 +626,8 @@ def main() -> int:
     p.add_argument("--only", default="", metavar="IDS",
                    help="comma-separated items to show/install, e.g. git,gh,gh-login")
     p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],  # pkg: winget/pacman/aur/apt
-                   help="install method to pick where a program offers it")
+                   metavar="METHOD",
+                   help="install method where a program offers it: build, release, pkg or via")
     p = sub.add_parser("update", help="update installed programs, packages and plugins to the newest")
     p.add_argument("-y", "--yes", action="store_true", help="update everything listed, without the checklist")
     p.add_argument("--list", action="store_true", help="only show what would be updated")
@@ -620,8 +637,8 @@ def main() -> int:
                    help="comma-separated languages (skips the picker), e.g. cpp,python")
     p.add_argument("--dir", help="parent folder (default: ~/dev)")
     p.add_argument("--no-tools", action="store_true", help="don't offer to install missing tools")
-    p.add_argument("--github", choices=["no", "private", "public"],
-                   help="create a GitHub repo and push (default: ask)")
+    p.add_argument("--github", choices=["no", "private", "public"], metavar="VISIBILITY",
+                   help="no, private or public: create a GitHub repo and push (default: ask)")
     p.add_argument("-y", "--yes", action="store_true",
                    help="install missing tools without the checklist; don't ask about GitHub")
     p.add_argument("--list-languages", action="store_true", help="list the languages and stop")
@@ -636,6 +653,11 @@ def main() -> int:
     args, extra = parser.parse_known_args()
     if extra:  # (argparse reports these from the top level; show the command's own help)
         (sub.choices.get(args.command) or parser).error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.command == "help":
+        if args.topic and args.topic not in sub.choices:
+            parser.error(f"unknown command '{args.topic}'")
+        (sub.choices[args.topic] if args.topic else parser).print_help()
+        return 0
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
                 "install": cmd_install, "setup": cmd_setup, "update": cmd_update, "new": cmd_new,
