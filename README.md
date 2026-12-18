@@ -119,6 +119,13 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   user PATH) or `~/.local/opt/dotfiles` (Linux, linked into `~/.local/bin`).
 - Windows settings that need admin are collected and run together after
   one admin prompt.
+- While a tool runs, one line follows its output, then a result line takes
+  its place. The full output goes to `%LOCALAPPDATA%\dotfiles-build\logs`
+  (Linux: `~/.cache/dotfiles-build/logs`; the 20 newest are kept). If a tool
+  fails, its last 30 lines and the log's path are shown. Tools that ask
+  questions (makepkg, removals without `--yes`) get the terminal as usual.
+- Where nvm-windows manages Node, Node is installed and updated through nvm,
+  and other Node copies are removed.
 - Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.

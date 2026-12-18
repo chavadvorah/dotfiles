@@ -6,18 +6,25 @@ system-wide changes (package managers, registry, admin steps) are only
 printed, never run.
 """
 
+import codecs
+import collections
 import json
 import os
+import queue
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import threading
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from .tui import DIM, GREEN, RED, RESET, enable_vt, fit
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
@@ -53,6 +60,147 @@ class SetupError(Exception):
     pass
 
 
+def rmtree(path: Path) -> None:
+    """Deletes a folder, read-only files included (git's packs on Windows,
+    which shutil.rmtree can't delete)."""
+    def retry(func, p, _):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    if not os.path.lexists(path):
+        return
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=retry)
+        else:
+            shutil.rmtree(path, onerror=retry)
+    except OSError:
+        pass
+
+
+def _windows_ps_module_path() -> str | None:
+    """PSModulePath as a new Windows process gets it. PowerShell 7 adds its own
+    module folders, and Windows PowerShell started under it then can't load
+    some core commands (Get-FileHash, which the GHCup installer uses)."""
+    import winreg
+    parts = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                parts.append(os.path.expandvars(winreg.QueryValueEx(k, "PSModulePath")[0]))
+        except OSError:
+            pass
+    return ";".join(p for p in parts if p) or None
+
+
+# ─── Running tools: one live line, full output in a log ─────────────────────
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)")
+
+
+def _took(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+def stream(ctx, cmd, label: str, ok_if: str | None = None, **kwargs) -> None:
+    """Runs cmd showing one line that follows its output, then a result line.
+    The full output goes to the run's log; on failure its last lines and the
+    log's path are printed. (Prompts still show: the line includes the
+    unfinished last line, and input comes from the terminal.)
+    ok_if: regex for output that makes a non-zero exit count as done."""
+    shown = cmd if isinstance(cmd, str) else " ".join(cmd)
+    if not isinstance(cmd, str) and cmd[0] == "sudo" and subprocess.run(["sudo", "-v"]).returncode != 0:
+        raise SetupError("sudo failed")  # (asks for the password up front, on its own line)
+    log = ctx.open_log()
+    log.write(f"\n── {label}\n$ {shown}\n")
+    tty = sys.stdout.isatty()
+    if tty:
+        enable_vt()
+    width = shutil.get_terminal_size((100, 30)).columns - 1
+    tail: collections.deque = collections.deque(maxlen=30)
+    start = time.monotonic()
+
+    def show(text: str) -> None:
+        if tty:
+            sys.stdout.write("\r\x1b[K" + fit(f"  {label} … {_took(time.monotonic() - start)}  "
+                                              f"{DIM}{text}{RESET}", width))
+            sys.stdout.flush()
+
+    show("")
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+    except OSError as e:
+        if tty:
+            sys.stdout.write("\r\x1b[K")
+        raise SetupError(f"can't run {shown.split()[0]}: {e}")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    partial, last = "", ""
+    # A thread reads, so the line redraws every second even while the tool
+    # is silent (opam building a compiler prints nothing for many minutes)
+    chunks: queue.Queue = queue.Queue()
+
+    def reader() -> None:
+        while chunk := proc.stdout.read1(65536):
+            chunks.put(chunk)
+        chunks.put(b"")
+
+    threading.Thread(target=reader, daemon=True).start()
+    try:
+        while True:
+            try:
+                chunk = chunks.get(timeout=1)
+            except queue.Empty:
+                show(_ANSI.sub("", partial).strip() or last)
+                continue
+            if not chunk:
+                break
+            partial += decoder.decode(chunk)
+            *done, partial = re.split(r"\r\n|\r|\n", partial)
+            for line in done:
+                line = _ANSI.sub("", line).rstrip()
+                if line.strip():
+                    log.write(line + "\n")
+                    tail.append(line)
+                    last = line.strip()
+            show(_ANSI.sub("", partial).strip() or last)
+        rc = proc.wait()
+    except BaseException:  # Ctrl+C reaches the tool too; let it stop
+        try:
+            proc.wait(timeout=10)
+        except BaseException:
+            proc.kill()
+        raise
+    finally:
+        if tty:
+            sys.stdout.write("\r\x1b[K")
+            sys.stdout.flush()
+    rest = _ANSI.sub("", partial + decoder.decode(b"", final=True)).rstrip()
+    if rest.strip():
+        log.write(rest + "\n")
+        tail.append(rest)
+    took = time.monotonic() - start
+    ok, bad, bar = (f"{GREEN}✓{RESET}", f"{RED}✗{RESET}", f"{DIM}│{RESET}") if tty else ("✓", "✗", "│")
+    matched = next((l.strip() for l in tail if ok_if and re.search(ok_if, l)), None) if rc else None
+
+    def result(suffix: str) -> str:  # (a long label is cut, never the mark after it)
+        return fit(f"  {label}", max(width - len(_ANSI.sub("", suffix)), 20)) + suffix
+
+    if rc == 0 or matched:
+        extra = f": {matched}" if matched else (f" {_took(took)}" if took >= 5 else "")
+        print(result(f" {ok}{extra}"), flush=True)
+        return
+    log.write(f"(exit code {rc})\n")
+    print(result(f" {bad} exit code {rc}"))
+    for line in tail:
+        print(f"  {bar} {line}")
+    print(f"  Full output: {ctx.log_path}", flush=True)
+    # (build steps run through cmd or sh: name the tool from the step instead)
+    tool = label.split()[1] if label.startswith("$ ") and len(label.split()) > 1 else \
+        Path(shown.split()[0] if isinstance(cmd, str) else cmd[0]).stem
+    raise SetupError(f"{tool} exited with code {rc}")
+
+
 # ─── Context ────────────────────────────────────────────────────────────────
 
 class Context:
@@ -79,6 +227,26 @@ class Context:
         self.apt_updated = False
         self.removed_dirs: set[str] = set()  # folders old copies were removed from
         self.assume_yes = False              # --yes: package managers don't ask either
+        self.log_path: Path | None = None    # the tools' full output, this run
+        self._log = None
+        if WINDOWS:
+            ps = _windows_ps_module_path()
+            if ps:
+                os.environ["PSModulePath"] = ps
+            else:
+                os.environ.pop("PSModulePath", None)
+
+    def open_log(self):
+        """The log file tools write to this run (made on first use; the 20
+        newest are kept)."""
+        if self._log is None:
+            logs = self.cache / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            for old in sorted(logs.glob("*.log"))[:-19]:
+                old.unlink(missing_ok=True)
+            self.log_path = logs / time.strftime("%Y-%m-%d-%H%M%S.log")
+            self._log = open(self.log_path, "a", encoding="utf-8", buffering=1)
+        return self._log
 
     def queue_admin(self, description: str, powershell: str, last: bool = False) -> None:
         """last: run after every other admin step (removing the PowerShell
@@ -86,12 +254,17 @@ class Context:
         if not any(d == description for d, _, _ in self.admin_lines):
             self.admin_lines.append((description, powershell, last))
 
-    def system(self, cmd: list[str], description: str, **kwargs) -> None:
-        """Runs a command that changes the system (skipped in test mode)."""
+    def system(self, cmd: list[str], description: str, interactive: bool = False,
+               ok_if: str | None = None, **kwargs) -> None:
+        """Runs a command that changes the system (skipped in test mode).
+        interactive: the command asks questions, so it gets the terminal."""
         if self.test_mode:
             print(f"  (test mode) would run: {' '.join(cmd)}")
             return
-        print(f"  {description}: {' '.join(cmd)}")
+        if not interactive:
+            stream(self, cmd, description, ok_if=ok_if, **kwargs)
+            return
+        print(f"  {description}: {' '.join(cmd)}", flush=True)
         result = subprocess.run(cmd, **kwargs)
         if result.returncode != 0:
             raise SetupError(f"{cmd[0]} exited with code {result.returncode}")
@@ -125,6 +298,22 @@ def version_text(v: tuple | None) -> str:
     return ".".join(str(x) for x in v) if v else "?"
 
 
+def program_version(prog: dict, text: str | None) -> tuple | None:
+    """The version in a program's --version output; `version_pattern` picks
+    it when the first number isn't it (ctags: "6.2.0(p6.2.20261011.0)")."""
+    pattern = prog.get("version_pattern")
+    m = re.search(pattern, text or "") if pattern else None
+    return version_tuple(m.group(1) if m else text)
+
+
+def older(v: tuple | None, latest: tuple | None) -> bool:
+    """v < latest, with missing parts as 0 (0.76 is 0.76.0)."""
+    if not v or not latest:
+        return False
+    n = max(len(v), len(latest))
+    return tuple(v) + (0,) * (n - len(v)) < tuple(latest) + (0,) * (n - len(latest))
+
+
 def run_quiet(cmd: list[str], timeout: int = 20) -> str:
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
@@ -134,8 +323,8 @@ def run_quiet(cmd: list[str], timeout: int = 20) -> str:
         return ""
 
 
-def installed_version(path: str, args: list[str]) -> tuple | None:
-    return version_tuple(run_quiet([path, *args]))
+def installed_version(prog: dict, path: str) -> tuple | None:
+    return program_version(prog, run_quiet([path, *prog.get("version_args", ["--version"])]))
 
 
 def vswhere(prop: str) -> str:
@@ -284,20 +473,20 @@ def place(ctx: Context, prog_id: str, staging: Path) -> Path:
     """Moves a finished install from staging to its final folder."""
     final = ctx.root / prog_id
     old = ctx.root / f".{prog_id}.old"
-    shutil.rmtree(old, ignore_errors=True)
+    rmtree(old)
     if final.exists():
         try:
             final.rename(old)
         except OSError as e:
             raise SetupError(f"can't replace {final} (is the program running?): {e}")
     staging.rename(final)
-    shutil.rmtree(old, ignore_errors=True)
+    rmtree(old)
     return final
 
 
 def staging_dir(ctx: Context, prog_id: str) -> Path:
     path = ctx.root / f".{prog_id}.new"
-    shutil.rmtree(path, ignore_errors=True)
+    rmtree(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -757,13 +946,13 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
     if source == "yay":
         # The AUR helper, built from the AUR itself (needs base-devel and git)
         src = ctx.cache / "src" / "yay-bin"
-        shutil.rmtree(src, ignore_errors=True)
+        rmtree(src)
         src.parent.mkdir(parents=True, exist_ok=True)
         ctx.system(["git", "clone", "-q", "https://aur.archlinux.org/yay-bin.git", str(src)],
                    "downloading yay's package recipe")
         # (asks before replacing an existing yay package, unless --yes)
         yes = ["--noconfirm"] if getattr(ctx, "assume_yes", False) else []
-        ctx.system(["makepkg", "-si", *yes], "building and installing yay", cwd=src)
+        ctx.system(["makepkg", "-si", *yes], "building and installing yay", interactive=not yes, cwd=src)
         return
     if source == "claude":
         if shutil.which("claude"):
@@ -804,12 +993,14 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
             script = download(ctx, "https://dot.net/v1/dotnet-install.sh", "dotnet-install.sh")
             base = ["bash", str(script), "--install-dir", str(staging)]
             flag = {"channel": "--channel", "runtime": "--runtime"}
-        subprocess.run([*base, flag["channel"], channel], check=True)
+        stream(ctx, [*base, flag["channel"], channel], f"installing the .NET {channel} SDK")
         # Projects built for older .NET versions still need their runtimes:
-        # bring along every runtime the current (other) .NET has
+        # bring along every runtime the current (other) .NET has (the new
+        # SDK's own channel comes with it)
         for kind, ver in other_dotnet_runtimes(ctx):
-            print(f"  adding the {kind} {ver} runtime (the old .NET had it)", flush=True)
-            subprocess.run([*base, flag["runtime"], kind, flag["channel"], ver], check=True)
+            if ver != channel:
+                stream(ctx, [*base, flag["runtime"], kind, flag["channel"], ver],
+                       f"adding the {kind} {ver} runtime (the old .NET had it)")
         dest = place(ctx, pid, staging)
         expose(ctx, dest, dest, command)
         # DOTNET_ROOT tells every .NET app where runtimes are; with a .NET in
@@ -867,30 +1058,33 @@ def install_build(ctx: Context, prog: dict, spec: dict, latest) -> None:
         raise SetupError("couldn't find the latest release tag to build")
     staging = staging_dir(ctx, pid)
     src = staging if build.get("in_place") else ctx.cache / "src" / pid
-    shutil.rmtree(src, ignore_errors=True)
+    rmtree(src)
+    if src.exists():
+        raise SetupError(f"can't clear {src} (is a program using it?)")
     src.parent.mkdir(parents=True, exist_ok=True)
-    clone = ["git", "clone", "-q", "--depth", "1", "--branch", tag]
+    clone = ["git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", tag]
     if build.get("recursive"):
         clone += ["--recursive", "--shallow-submodules"]
-    print(f"  cloning {prog['repo']} at {tag} ...", flush=True)
-    subprocess.run([*clone, f"https://github.com/{prog['repo']}.git", str(src)], check=True)
+    stream(ctx, [*clone, f"https://github.com/{prog['repo']}.git", str(src)],
+           f"cloning {prog['repo']} at {tag}")
     staging.mkdir(parents=True, exist_ok=True)
 
     use_vcvars = WINDOWS and "msvc" in build.get("needs", [])
     env = dict(os.environ, HOME=str(ctx.home))  # test mode installs into its own HOME
+    commit = run_quiet(["git", "-C", str(src), "rev-parse", "--short", "HEAD"]).strip()
     for step in build["steps"]:
-        cmd = step.format(dest=str(staging).replace("\\", "/"), exe=EXE)
-        print(f"  $ {cmd}", flush=True)
+        # {version}, {commit}: for builds that stamp their own version
+        cmd = step.format(dest=str(staging).replace("\\", "/"), exe=EXE,
+                          version=re.sub(r"^v", "", tag), commit=commit or "unknown")
+        label = f"$ {cmd}"
         if WINDOWS:
             if use_vcvars:
                 cmd = f'call "{vcvars()}" >nul && {cmd}'
-            result = subprocess.run(f'cmd /d /s /c "{cmd}"', cwd=src, env=env)
+            stream(ctx, f'cmd /d /s /c "{cmd}"', label, cwd=src, env=env)
         else:
-            result = subprocess.run(["sh", "-c", cmd], cwd=src, env=env)
-        if result.returncode != 0:
-            raise SetupError(f"build step failed: {step}")
+            stream(ctx, ["sh", "-c", cmd], label, cwd=src, env=env)
     if build.get("self_install"):
-        shutil.rmtree(staging, ignore_errors=True)
+        rmtree(staging)
         print(f"  installed {prog['name']} ({tag})")
         return
     dest = place(ctx, pid, staging)
@@ -921,7 +1115,9 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
                "--accept-package-agreements", "--accept-source-agreements"]
         if "winget_override" in pkg and not upgrade:
             cmd += ["--override", pkg["winget_override"]]
-        ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']} with winget")
+        # (already there and current: winget says so and exits with 0x8A15002B)
+        ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']} with winget",
+                   ok_if=r"No available upgrade found")
         refresh_path_from_registry()
         check_on_path(ctx, prog, spec)
     elif manager == "choco":
@@ -941,12 +1137,22 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
         ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']}")
 
 
+def nvm_present() -> bool:
+    """nvm-windows manages Node here (then setup and update use it for Node)."""
+    return WINDOWS and bool(os.environ.get("NVM_HOME") or shutil.which("nvm"))
+
+
 def update_with_nvm(ctx: Context, prog: dict, spec: dict) -> None:
     """Node under nvm-windows: the newest LTS through nvm, then removes other
-    Node installs (winget's, say) that nvm doesn't manage."""
+    Node installs (winget's, say, or one dotfiles made) that nvm doesn't manage."""
     ctx.system(["nvm", "install", "lts"], "installing the newest Node LTS with nvm")
     ctx.system(["nvm", "use", "lts"], "switching to it (nvm may ask for admin)")
+    refresh_path_from_registry()
     remove_old_copies(ctx, prog, spec)
+    ours = ctx.root / prog["id"]
+    if ours.exists():
+        remove_user_path(ctx, ours)
+        _delete(ctx, ours)
 
 
 # Tool used by `via` -> the program id that provides it
@@ -1017,10 +1223,16 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
     elif tool == "ghcup":
         cmds = [["ghcup", "install", p, "recommended", "--set"] for p in packages]
     elif tool == "opam":
+        stray = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "cygwin1.dll"
+        if WINDOWS and stray.exists():
+            raise SetupError(f"{stray} breaks opam's Cygwin: rename or remove it, then retry")
         cmds = []
-        if "default" not in run_quiet(["opam", "switch", "list", "--short"]).split():
+        rc, switches = _rc(["opam", "switch", "list", "--short"])
+        if rc != 0:  # not initialised yet
             # --no-setup: .bashrc (tracked in dotfiles) already runs `opam env`
-            cmds.append(["opam", "init", "--yes", "--no-setup"])
+            cmds.append(["opam", "init", "--yes", "--no-setup", "--bare"])
+        if "default" not in switches.split():  # (also after an init whose switch failed)
+            cmds.append(["opam", "switch", "create", "default", "ocaml>=4.05.0", "--yes"])
         cmds.append(["opam", "install", "--yes", *packages])
     elif tool == "cs":
         cmds = [["cs", "install", *packages]]
@@ -1033,8 +1245,7 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
     expose_dir(ctx, via_bin(tool))
     path = shutil.which(prog["command"])
     if path:
-        v = installed_version(path, prog.get("version_args", ["--version"]))
-        print(f"  installed {prog['name']} {version_text(v)}")
+        print(f"  installed {prog['name']} {version_text(installed_version(prog, path))}")
     elif not ctx.test_mode:
         print(f"  {prog['command']} isn't on PATH yet: run {RELOAD_PATH}")
 
@@ -1048,12 +1259,12 @@ def _delete(ctx: Context, path: Path) -> None:
     if path.is_dir() and not path.is_symlink():
         # Renamed first, so a program in use fails here and nothing is half-deleted
         trash = path.with_name(f".{path.name}.removing")
-        shutil.rmtree(trash, ignore_errors=True)
+        rmtree(trash)
         try:
             path.rename(trash)
         except OSError as e:
             raise SetupError(f"can't remove {path} (is it running?): {e}")
-        shutil.rmtree(trash, ignore_errors=True)
+        rmtree(trash)
     else:
         path.unlink()
     print(f"  deleted {path}")
@@ -1156,10 +1367,10 @@ def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=N
     elif o.kind == "pacman":
         # (an AUR package shows as pacman's too; pacman removes both)
         yes = ["--noconfirm"] if ctx.assume_yes else []
-        ctx.system(["sudo", "pacman", "-Rs", *yes, o.ident], f"removing {name}")
+        ctx.system(["sudo", "pacman", "-Rs", *yes, o.ident], f"removing {name}", interactive=not yes)
     elif o.kind == "apt":
         yes = ["-y"] if ctx.assume_yes else []
-        ctx.system(["sudo", "apt-get", "remove", *yes, o.ident], f"removing {name}")
+        ctx.system(["sudo", "apt-get", "remove", *yes, o.ident], f"removing {name}", interactive=not yes)
     elif o.kind == "nvm":
         if not version:
             raise SetupError("its version is unknown; remove it with `nvm uninstall <version>`")
@@ -1191,7 +1402,9 @@ def finish(ctx: Context, prog: dict, spec: dict, dest: Path, bin_glob: str | Non
     # (old copies first: a plain file in ~/.local/bin would block our link there)
     remove_old_copies(ctx, prog, spec)
     expose(ctx, bin_dir, dest, command)
-    v = installed_version(str(bin_dir / (command + EXE)), prog.get("version_args", ["--version"]))
+    # (which: a .cmd or .bat launcher counts too, like Gradle's)
+    exe = shutil.which(command, path=str(bin_dir))
+    v = installed_version(prog, exe) if exe else None
     print(f"  installed {prog['name']} {version_text(v)} in {dest}")
     after_move(ctx, prog, dest)
 

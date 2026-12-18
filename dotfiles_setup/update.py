@@ -37,7 +37,7 @@ def _outdated_program(ctx: Context, prog: dict, spec: dict, info: dict,
         return program_item(ctx, prog, spec, info)
     origin = inst.detect_origin(ctx, spec, info["path"])
     v, latest = info["version"], info["latest"]
-    newer = bool(latest and v and v < latest)
+    newer = inst.older(v, latest)
     if origin.kind in ("pacman", "apt"):
         if newer:
             behind_system.append(f"{prog['name']} {version_text(v)} → {version_text(latest)}")

@@ -111,7 +111,7 @@ def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
                 # (yay after a pacman upgrade: built against the old libalpm)
                 info["broken"] = out.strip().splitlines()[-1][:80]
             else:
-                info["version"] = inst.version_tuple(out)
+                info["version"] = inst.program_version(prog, out)
     try:
         release = spec.get("release") or {}
         if release.get("source"):
@@ -136,7 +136,7 @@ def check_result(prog: dict, info: dict) -> tuple[str, str]:
         return f"{name} won't start", "error"
     if not info["path"]:
         return f"{name} not found", "missing"
-    if latest and v and v < latest:
+    if inst.older(v, latest):
         return f"{name} {version_text(v)} found, {version_text(latest)} available", "update"
     unknown = " (latest unknown)" if info["error"] else ""
     return (f"{name} {version_text(v)} found{unknown}" if v else f"{name} found"), "ok"
@@ -210,7 +210,7 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     elif not info["path"]:
         item.status = "not installed" + (f"  → {version_text(latest)}" if latest else "")
         item.tone, item.checked = "missing", not prog.get("optional")
-    elif latest and v and v < latest:
+    elif inst.older(v, latest):
         item.status = f"{version_text(v)} → {version_text(latest)}{where}"
         item.tone = "update"
     elif not v:  # present, but there's no version to compare (sourced files)
@@ -239,6 +239,11 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     if info.get("broken"):
         notes.insert(0, info["broken"])
     item.note = " · ".join(notes)
+    if prog["id"] == "node" and inst.nvm_present():
+        # nvm manages Node here: no second copy beside it
+        item.methods, item.method_keys, item.method = ["nvm"], ["nvm"], 0
+        item.needs = {}
+        item.note = "nvm install lts, nvm use lts; other Node copies are removed"
 
     def run(it: Item, c: Context) -> None:
         method = it.method_keys[it.method]
@@ -724,6 +729,8 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         print(f"  {'✓' if outcome in ('done', 'removed') else '✗'} {i.label}: {outcome}")
     if ctx.admin_lines and not admin_ok:
         print("  ✗ admin steps " + ("skipped" if cancelled else "didn't run"))
+    if ctx.log_path:
+        print(f"\nFull output: {ctx.log_path}")
     if cancelled:
         return 130
     if inst.registry_path() != path_before:

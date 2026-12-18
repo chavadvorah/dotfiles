@@ -7,7 +7,8 @@
 #   build    compile the newest release tag from git:
 #            needs  = toolchain ids from the "Build tools" group
 #            steps  = commands run in the source folder ({dest} = install folder,
-#                     {exe} = ".exe" on Windows, "" on Linux)
+#                     {exe} = ".exe" on Windows, "" on Linux, {version} = the
+#                     tag without a leading v, {commit} = its short hash)
 #            in_place = true to build inside the install folder itself
 #            recursive = true to clone submodules
 #            branch = build this branch instead of the newest release tag
@@ -42,7 +43,8 @@
 # removed (uv: uvx, uvw).
 #
 # command = executable that shows the program is installed (`command --version`
-# gives its version unless version_args says otherwise). Release and build
+# gives its version unless version_args says otherwise; version_pattern = regex
+# whose first group is the version, when it isn't the first number). Release and build
 # installs go to %LOCALAPPDATA%\Programs\dotfiles\<id> (Windows, added to your
 # PATH) or ~/.local/opt/dotfiles/<id> (Linux, linked into ~/.local/bin).
 # `bin` (optional) is the folder inside the install holding the executables;
@@ -205,11 +207,11 @@ command = "oh-my-posh"
 repo = "JanDeDobbeleer/oh-my-posh"
 [program.windows]
 release = { asset = 'posh-windows-amd64\.exe$' }
-build = { needs = ["go"], steps = ["cd src && go build -o {dest}/oh-my-posh{exe} ."] }
+build = { needs = ["go"], steps = ['cd src && go build -ldflags "-s -w -X github.com/jandedobbeleer/oh-my-posh/src/build.Version={version}" -o {dest}/oh-my-posh{exe} .'] }
 replaces = { winget = "JanDeDobbeleer.OhMyPosh" }
 [program.linux]
 release = { asset = 'posh-linux-amd64$' }
-build = { needs = ["go"], steps = ["cd src && go build -o {dest}/oh-my-posh{exe} ."] }
+build = { needs = ["go"], steps = ['cd src && go build -ldflags "-s -w -X github.com/jandedobbeleer/oh-my-posh/src/build.Version={version}" -o {dest}/oh-my-posh{exe} .'] }
 pkg = { aur = "oh-my-posh-bin" }
 
 [[program]]
@@ -288,11 +290,11 @@ command = "fzf"
 repo = "junegunn/fzf"
 [program.windows]
 release = { asset = 'fzf-.*-windows_amd64\.zip$' }
-build = { needs = ["go"], steps = ["go build -o {dest}/fzf{exe} ."] }
+build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.version={version} -X main.revision={commit}" -o {dest}/fzf{exe} .'] }
 replaces = { choco = "fzf" }
 [program.linux]
 release = { asset = 'fzf-.*-linux_amd64\.tar\.gz$' }
-build = { needs = ["go"], steps = ["go build -o {dest}/fzf{exe} ."] }
+build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.version={version} -X main.revision={commit}" -o {dest}/fzf{exe} .'] }
 pkg = { pacman = "fzf", apt = "fzf" }
 
 [[program]]
@@ -302,6 +304,7 @@ group = "Code tools"
 command = "ctags"
 repo = "universal-ctags/ctags-win32"
 tag = '^p[\d.]+$'   # official point builds; the dated tags are dailies
+version_pattern = '\(p([\d.]+)\)'   # "6.2.0(p6.2.20261011.0)": the build is the version
 [program.windows]
 release = { asset = 'ctags-p[\d.]+-x64\.zip$' }
 replaces = { choco = "universal-ctags" }
@@ -580,6 +583,7 @@ optional = true
 command = "swipl"
 [program.windows]
 pkg = { winget = "SWI-Prolog.SWI-Prolog" }
+pkg_bin = "%ProgramFiles%/swipl/bin"
 [program.linux]
 pkg = { pacman = "swi-prolog", apt = "swi-prolog" }
 
