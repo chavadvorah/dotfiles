@@ -578,11 +578,20 @@ def cmd_release(root: Path, args) -> int:
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    """Wrong input prints the same help as -h, then what was wrong."""
+
+    def error(self, message: str):
+        self.print_help(sys.stderr)
+        self.exit(2, f"\nerror: {message}\n")
+
+
 def main() -> int:
     # Print each line as it happens, so it stays in order with git's output
     # (and don't crash on ✓ or → when output goes to a pipe on Windows)
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
-    parser = argparse.ArgumentParser(
+    sys.stderr.reconfigure(errors="replace")
+    parser = Parser(
         prog="dotfiles", description=__doc__.split("\n\n")[0],
         epilog="Run with no command to see status.")
     sub = parser.add_subparsers(dest="command")
@@ -624,7 +633,9 @@ def main() -> int:
     p.add_argument("--repo", help="repo URL to clone (default: the one built into this binary)")
     p.add_argument("--dir", help=f"where to clone it (default: {DEFAULT_CLONE})")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before starting")
-    args = parser.parse_args()
+    args, extra = parser.parse_known_args()
+    if extra:  # (argparse reports these from the top level; show the command's own help)
+        (sub.choices.get(args.command) or parser).error(f"unrecognized arguments: {' '.join(extra)}")
 
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
                 "install": cmd_install, "setup": cmd_setup, "update": cmd_update, "new": cmd_new,
@@ -649,5 +660,21 @@ def main() -> int:
     return code
 
 
+def quit_now(message: str, code: int) -> None:
+    """Ctrl+C or end of input: restore the cursor, say so, and exit without
+    waiting for background checks (their threads would hold up the exit)."""
+    try:
+        if sys.stdout.isatty():
+            sys.stdout.write("\x1b[?25h")
+        print(f"\n{message}", flush=True)
+    finally:
+        os._exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        quit_now("Cancelled.", 130)
+    except EOFError:
+        quit_now("Cancelled (end of input).", 1)

@@ -14,7 +14,7 @@ from typing import Callable
 
 from . import installers as inst
 from .installers import WINDOWS, Context, SetupError, version_text
-from .progress import Live
+from .progress import checks
 from .tui import checklist
 
 ACCOUNTS = "Accounts and Claude Code"
@@ -500,7 +500,7 @@ def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: 
               "ssh": "SSH key", "gh-login": "GitHub sign-in", "claude-login": "Claude sign-in",
               "claude-plugins": "Claude plugins", "windows": "Windows settings"}
     chosen = {k: m for k, m in makers.items() if not only or k in only or k == "windows"}
-    with Live("Checking programs and accounts") as live, concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+    with checks("Checking programs and accounts") as (live, pool):
         live.expect(len(programs) + len(chosen))
         infos = list(pool.map(lambda ps: live.task(
             ps[0]["name"], detect_program, ctx, *ps,
@@ -613,7 +613,11 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         return 0
 
     results = []
+    cancelled = False
     for i in chosen:
+        if cancelled:
+            results.append((i, "not run"))
+            continue
         method = f" ({i.methods[i.method]})" if i.methods else ""
         print(f"\n── {i.label}{method} " + "─" * max(0, 60 - len(i.label) - len(method)), flush=True)
         try:
@@ -622,7 +626,11 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
         except (SetupError, subprocess.CalledProcessError, OSError) as e:
             print(f"  failed: {e}")
             results.append((i, f"failed: {e}"))
-    admin_ok = inst.run_admin_batch(ctx)
+        except (KeyboardInterrupt, EOFError):
+            print("\n  cancelled")
+            results.append((i, "cancelled"))
+            cancelled = True
+    admin_ok = not cancelled and inst.run_admin_batch(ctx)
     if admin_ok:
         inst.prune_user_path(ctx)
 
@@ -630,7 +638,9 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     for i, outcome in results:
         print(f"  {'✓' if outcome == 'done' else '✗'} {i.label}: {outcome}")
     if ctx.admin_lines and not admin_ok:
-        print("  ✗ admin steps didn't run")
+        print("  ✗ admin steps " + ("skipped" if cancelled else "didn't run"))
+    if cancelled:
+        return 130
     if WINDOWS and not ctx.test_mode:
         print("\nOpen a new terminal for the PATH changes.")
     return 0 if all(o == "done" for _, o in results) and admin_ok else 1

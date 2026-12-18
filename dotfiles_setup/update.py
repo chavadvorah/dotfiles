@@ -22,7 +22,7 @@ from . import installers as inst
 from .installers import WINDOWS, Context, version_text
 from .items import (Item, catalog_programs, check_result, detect_program, interactive,
                     method_needs, program_item, run_items, update_deps)
-from .progress import Live
+from .progress import checks
 
 PACKAGES = "Packages and plugins"
 
@@ -217,7 +217,7 @@ def update_items(ctx: Context, catalog: dict) -> list[Item]:
         if shutil.which("choco"):
             lists += [("Chocolatey packages", "installed", inst.choco_installed),
                       ("Chocolatey upgrades", "available", inst.choco_upgrades)]
-    with Live("Checking for updates") as live, concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+    with checks("Checking for updates") as (live, pool):
         live.expect(len(lists) + len(programs) + 1)
         for label, word, f in lists:
             pool.submit(live.task, label, f, ctx,

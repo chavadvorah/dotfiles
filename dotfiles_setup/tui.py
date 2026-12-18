@@ -36,7 +36,18 @@ if os.name == "nt":
             ch = msvcrt.getwch()
             if ch in ("\x00", "\xe0"):
                 return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch(), "")
-            return {"\r": "enter", "\x1b": "esc", " ": "space", "\x03": "esc"}.get(ch, ch)
+            # Ctrl+C cancels; Ctrl+Z (no job control on Windows) does nothing
+            return {"\r": "enter", "\x1b": "esc", " ": "space", "\x03": "esc", "\x1a": ""}.get(ch, ch)
+
+        def pending(self) -> bool:
+            return msvcrt.kbhit()
+
+        def drain(self) -> None:
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+
+        def suspend(self) -> None:
+            pass
 else:
     import select
     import termios
@@ -64,7 +75,26 @@ else:
                     seq = os.read(self.fd, 2).decode(errors="ignore")
                     return {"[A": "up", "[B": "down", "[D": "left", "[C": "right"}.get(seq, "")
                 return "esc"
-            return {"\r": "enter", "\n": "enter", " ": "space", "\x03": "esc"}.get(ch, ch)
+            return {"\r": "enter", "\n": "enter", " ": "space", "\x03": "esc",
+                    "\x1a": "suspend"}.get(ch, ch)
+
+        def pending(self) -> bool:
+            return bool(select.select([self.fd], [], [], 0)[0])
+
+        def drain(self) -> None:
+            while self.pending():
+                os.read(self.fd, 1024)
+
+        def suspend(self) -> None:
+            """Ctrl+Z: give the terminal back, stop, and take it again after fg
+            (raw mode turns Ctrl+Z into a key, so it's done here)."""
+            import signal
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.saved)
+            sys.stdout.write("\x1b[?25h\x1b[?1049l")
+            sys.stdout.flush()
+            os.kill(os.getpid(), signal.SIGTSTP)
+            tty.setraw(self.fd)
+            sys.stdout.write("\x1b[?1049h\x1b[?25l")
 
 
 # ─── Checklist ──────────────────────────────────────────────────────────────
@@ -155,6 +185,15 @@ def checklist(items, title: str, on_change=None) -> bool:
             while True:
                 draw()
                 key = keys.read()
+                if keys.pending():
+                    # More input already waiting right after a key: a paste
+                    # (Ctrl+V, right-click), not typing. Ignored, so pasted
+                    # text can't toggle items or press Enter.
+                    keys.drain()
+                    continue
+                if key == "suspend":
+                    keys.suspend()
+                    continue
                 item = rows[selectable[cursor]][1]
                 if key in ("up", "k"):
                     cursor = max(cursor - 1, 0)
