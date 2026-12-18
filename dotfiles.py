@@ -580,15 +580,28 @@ def cmd_release(root: Path, args) -> int:
 
 
 class Parser(argparse.ArgumentParser):
-    """Wrong input prints the same help as -h, then what was wrong."""
+    """Help without argparse's usage line (the option list says the same);
+    wrong input prints what was wrong, then the same help as -h."""
+
+    def format_help(self) -> str:
+        f = self._get_formatter()
+        f.add_text(self.description)
+        for group in self._action_groups:
+            f.start_section(group.title)
+            f.add_text(group.description)
+            f.add_arguments(group._group_actions)
+            f.end_section()
+        f.add_text(self.epilog)
+        return f.format_help()
 
     def error(self, message: str):
-        # The help above already lists the choices: drop argparse's copy
+        # The help below already lists the choices: drop argparse's copy
         message = re.sub(r" \(choose from .*\)$", "", message)
         message = re.sub(r"^argument <command>: invalid choice: (.*)", r"unknown command \1", message)
         message = re.sub(r"^argument ", "", message)
+        sys.stderr.write(f"error: {message}\n\n")
         self.print_help(sys.stderr)
-        self.exit(2, f"\nerror: {message}\n")
+        self.exit(2)
 
 
 class HelpFormatter(argparse.HelpFormatter):
@@ -606,12 +619,12 @@ def main() -> int:
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
     sys.stderr.reconfigure(errors="replace")
     parser = Parser(
-        prog="dotfiles", description=__doc__.split("\n\n")[0], formatter_class=HelpFormatter,
-        epilog="No command: status.")
+        prog="dotfiles", formatter_class=HelpFormatter,
+        description="dotfiles: a git-synced bootstrap script for Linux and Windows configs and dev work")
     sub = parser.add_subparsers(dest="command", title="commands", metavar="<command>")
     p = sub.add_parser("help", help="show this help, or a command's")
     p.add_argument("topic", nargs="?", metavar="command")
-    sub.add_parser("status", help="show which files differ")
+    sub.add_parser("status", help="show which files differ (the default)")
     sub.add_parser("diff", help="show differences line by line (repo -> real file)")
     p = sub.add_parser("save", help="copy real files into the repo and commit")
     p.add_argument("-m", "--message", help="commit message")
@@ -650,6 +663,8 @@ def main() -> int:
     p.add_argument("--repo", help="repo URL to clone (default: the one built into this binary)")
     p.add_argument("--dir", help=f"where to clone it (default: {DEFAULT_CLONE})")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before starting")
+    for action in sub._choices_actions:  # each command's help starts with what it does
+        sub.choices[action.dest].description = f"dotfiles {action.dest}: {action.help}"
     args, extra = parser.parse_known_args()
     if extra:  # (argparse reports these from the top level; show the command's own help)
         (sub.choices.get(args.command) or parser).error(f"unrecognized arguments: {' '.join(extra)}")
