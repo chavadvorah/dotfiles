@@ -143,34 +143,18 @@ function rmrf {
     Remove-Item -Recurse:$true -Force:$true -ErrorAction SilentlyContinue $args
 }
 
-# dotfiles: runs the dotfiles tool, then loads the PATH changes it made into
-# this terminal (a program can't change the PATH of the shell that ran it).
-# Entries this session added itself (a venv ...) are kept.
-function dotfiles {
-    $readPath = {
-        [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
-        [Environment]::GetEnvironmentVariable('Path', 'User')
-    }
-    $before = & $readPath
-    $repoFile = Join-Path $HOME '.config/dotfiles/repo'  # written by `dotfiles install`
-    $repo = if ($env:DOTFILES_REPO) { $env:DOTFILES_REPO }
-            elseif (Test-Path $repoFile) { (Get-Content $repoFile -TotalCount 1).Trim() }
-            else { Join-Path $HOME 'dotfiles' }
-    $python = Get-Command python -CommandType Application -ErrorAction Ignore |
-        Where-Object Source -notmatch 'WindowsApps' | Select-Object -First 1
-    $env:DOTFILES_RELOADS_PATH = '1'
-    try {
-        if ($python) { & $python.Source (Join-Path $repo 'dotfiles.py') @args }
-        else { & (Join-Path $repo ($IsWindows ? 'bin/dotfiles-windows-x64.exe' : 'bin/dotfiles-linux-x64')) @args }
-    }
-    finally {
-        Remove-Item Env:DOTFILES_RELOADS_PATH -ErrorAction Ignore
-        $after = & $readPath
-        if ($after -ne $before) {
-            $old = $before -split ';'
-            $own = $env:Path -split ';' | Where-Object { $_ -and $_ -notin $old }
-            $env:Path = (@($own) + ($after -split ';') | Where-Object { $_ } |
-                Select-Object -Unique) -join ';'
-        }
-    }
+# Update-Path: reloads PATH from the system and user settings, so programs
+# installed since this terminal opened are found. Folders this session added
+# itself (a venv ...) stay in front.
+function Update-Path {
+    if (-not $IsWindows) { return 'Update-Path: Windows only (bash: update-path)' }
+    $saved = @(
+        [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
+        [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+    ) | Where-Object { $_ }
+    $current = $env:Path -split ';' | Where-Object { $_ }
+    $own = $current | Where-Object { $_ -notin $saved }
+    $env:Path = (@($own) + $saved | Select-Object -Unique) -join ';'
+    $added = $saved | Where-Object { $_ -notin $current } | Select-Object -Unique
+    if ($added) { $added | ForEach-Object { "PATH: + $_" } } else { 'PATH: no changes' }
 }

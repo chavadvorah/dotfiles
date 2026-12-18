@@ -412,8 +412,8 @@ def new_workspace(root: Path, catalog: dict, os_key: str, home: Path, args,
     print(f"\nCreated {dest}")
     for p in problems:
         print(f"  ! {p}")
-    if inst.registry_path() != path_before and not inst.shell_reloads_path():
-        print(f"Next, in a new terminal: cd {dest} && make test")
+    if inst.registry_path() != path_before:  # (this terminal still has the old PATH)
+        print(f"Next: {inst.RELOAD_PATH}; cd {dest}; make test")
     else:
         print(f"Next: cd {dest} && make test")
     return 0 if not problems else 1

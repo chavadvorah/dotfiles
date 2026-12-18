@@ -56,22 +56,17 @@ _toolchain_paths() {
 }
 _toolchain_paths
 
-# dotfiles: runs the dotfiles tool, then picks up toolchain folders it created
-# and newly linked programs in this shell
-dotfiles() {
-    local repo="$DOTFILES_REPO" rc
-    # (where `dotfiles install` ran from)
-    [[ -z "$repo" ]] && repo=$(head -n1 "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/repo" 2>/dev/null)
-    repo="${repo:-$HOME/dotfiles}"
-    if command -v python3 >/dev/null; then
-        DOTFILES_RELOADS_PATH=1 python3 "$repo/dotfiles.py" "$@"
-    else
-        DOTFILES_RELOADS_PATH=1 "$repo/bin/dotfiles-linux-x64" "$@"
-    fi
-    rc=$?
+# update-path: picks up toolchain folders and programs installed since this
+# shell started (no new terminal needed)
+update-path() {
+    local before=":$PATH:" d added=0
     _toolchain_paths
     hash -r
-    return $rc
+    local IFS=:
+    for d in $PATH; do
+        [[ "$before" != *":$d:"* ]] && echo "PATH: + $d" && added=1
+    done
+    [[ $added == 1 ]] || echo "PATH: no changes"
 }
 
 # Prompt setup

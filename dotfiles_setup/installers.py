@@ -319,6 +319,9 @@ def expose(ctx: Context, bin_dir: Path, dest: Path, command: str) -> None:
     """Makes the program runnable: user PATH on Windows, ~/.local/bin links on Linux."""
     os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
     if WINDOWS:
+        # An update can change the folder (cmake-4.5.1-... -> cmake-4.5.2-...):
+        # the old version's entry goes
+        remove_user_path(ctx, dest, missing_only=True)
         add_user_path(ctx, str(bin_dir))
         return
     ctx.linkdir.mkdir(parents=True, exist_ok=True)
@@ -376,6 +379,11 @@ def broadcast_environment_change() -> None:
                                              ctypes.byref(result))
 
 
+# Profile / .bashrc command that reloads PATH in an open terminal (a program
+# can't change the PATH of the shell that started it)
+RELOAD_PATH = "Update-Path" if WINDOWS else "update-path"
+
+
 def registry_path() -> tuple[str, str]:
     """(system PATH, user PATH) as stored, to tell whether a run changed them
     (Windows; open terminals keep their old PATH)."""
@@ -392,12 +400,6 @@ def registry_path() -> tuple[str, str]:
         except OSError:
             out.append("")
     return out[0], out[1]
-
-
-def shell_reloads_path() -> bool:
-    """Run through the `dotfiles` shell function, which loads PATH changes
-    into the terminal afterwards (otherwise it keeps its old PATH)."""
-    return os.environ.get("DOTFILES_RELOADS_PATH") == "1"
 
 
 def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
@@ -1032,7 +1034,7 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
         v = installed_version(path, prog.get("version_args", ["--version"]))
         print(f"  installed {prog['name']} {version_text(v)}")
     elif not ctx.test_mode:
-        print(f"  {prog['command']} isn't on PATH yet: open a new terminal")
+        print(f"  {prog['command']} isn't on PATH yet: run {RELOAD_PATH}")
 
 
 # ─── Removing ───────────────────────────────────────────────────────────────
@@ -1055,8 +1057,9 @@ def _delete(ctx: Context, path: Path) -> None:
     print(f"  deleted {path}")
 
 
-def remove_user_path(ctx: Context, under: Path) -> None:
-    """Drops user PATH entries inside a folder (Windows)."""
+def remove_user_path(ctx: Context, under: Path, missing_only: bool = False) -> None:
+    """Drops user PATH entries inside a folder; with missing_only, just the
+    ones whose folder is gone (Windows)."""
     if not WINDOWS or ctx.test_mode:
         return
     import winreg
@@ -1068,7 +1071,12 @@ def remove_user_path(ctx: Context, under: Path) -> None:
         except FileNotFoundError:
             return
         parts = [p for p in value.split(";") if p]
-        keep = [p for p in parts if not os.path.expandvars(p).rstrip("\\").lower().startswith(root)]
+        def inside(p: str) -> bool:
+            p = os.path.expandvars(p).rstrip("\\")
+            low = p.lower()
+            return ((low == root or low.startswith(root + "\\"))
+                    and not (missing_only and Path(p).is_dir()))
+        keep = [p for p in parts if not inside(p)]
         if len(keep) == len(parts):
             return
         winreg.SetValueEx(key, "Path", 0, kind, ";".join(keep))
