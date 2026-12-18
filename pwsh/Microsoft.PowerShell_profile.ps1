@@ -145,9 +145,12 @@ function rmrf {
 
 # Update-Path: reloads PATH from the system and user settings, so programs
 # installed since this terminal opened are found. Folders this session added
-# itself (a venv ...) stay in front.
-function Update-Path {
-    if (-not $IsWindows) { return 'Update-Path: Windows only (bash: update-path)' }
+# itself (a venv ...) stay in front. -Quiet: print only what was added.
+function Update-Path([switch]$Quiet) {
+    if (-not $IsWindows) {
+        if (-not $Quiet) { 'Update-Path: Windows only (bash: update-path)' }
+        return
+    }
     $saved = @(
         [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
         [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
@@ -156,5 +159,10 @@ function Update-Path {
     $own = $current | Where-Object { $_ -notin $saved }
     $env:Path = (@($own) + $saved | Select-Object -Unique) -join ';'
     $added = $saved | Where-Object { $_ -notin $current } | Select-Object -Unique
-    if ($added) { $added | ForEach-Object { "PATH: + $_" } } else { 'PATH: no changes' }
+    if ($added) { $added | ForEach-Object { "PATH: + $_" } }
+    elseif (-not $Quiet) { 'PATH: no changes' }
 }
+
+# On every load (new terminal, `. $PROFILE`): terminals started by apps that
+# were already running (VS Code ...) otherwise keep those apps' old PATH
+Update-Path -Quiet
