@@ -890,13 +890,15 @@ def detect_origin(ctx: Context, spec: dict, path: str | None) -> Origin:
     return Origin("file", str(p)) if is_file else Origin("other", str(p.parent))
 
 
-def msi_entries(pattern: str) -> list[tuple[str, str, str]]:
-    """(name, version, product code) of MSI installs whose Programs and Features
-    name matches pattern (Windows)."""
+def arp_entries(pattern: str) -> list[tuple[str, str, str]]:
+    """(name, version, PowerShell that removes it) of Programs and Features
+    entries whose name matches pattern (Windows): MSI installs first, then
+    setup .exe packages (PowerShell's .exe registers itself and its MSI
+    separately; with the MSI gone first, the .exe only unregisters itself)."""
     if not WINDOWS:
         return []
     import winreg
-    found = []
+    msis, exes = [], []
     for root, sub in ((winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
                       (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
                       (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall")):
@@ -909,35 +911,54 @@ def msi_entries(pattern: str) -> list[tuple[str, str, str]]:
                 try:
                     with winreg.OpenKey(key, winreg.EnumKey(key, i)) as entry:
                         values = {}
-                        for name in ("DisplayName", "DisplayVersion", "UninstallString"):
+                        for name in ("DisplayName", "DisplayVersion", "UninstallString",
+                                     "QuietUninstallString"):
                             try:
                                 values[name] = str(winreg.QueryValueEx(entry, name)[0])
                             except OSError:
                                 values[name] = ""
                 except OSError:
                     continue
+                if not re.search(pattern, values["DisplayName"]):
+                    continue
+                found = (values["DisplayName"], values["DisplayVersion"])
                 code = re.search(r"msiexec(?:\.exe)?\s+/[xi]\s*(\{[0-9A-Fa-f-]{36}\})", values["UninstallString"], re.I)
-                if code and re.search(pattern, values["DisplayName"]):
-                    found.append((values["DisplayName"], values["DisplayVersion"], code.group(1)))
-    return found
+                exe = re.fullmatch(r'\s*"([^"]+)"\s*(.*)', values["QuietUninstallString"])
+                if code:
+                    msis.append((*found, _msi_uninstall_ps(code.group(1))))
+                elif exe:
+                    exes.append((*found, _uninstall_ps(exe.group(1), exe.group(2) + " /norestart")))
+    return msis + exes
 
 
-def _msi_uninstall_ps(code: str) -> str:
-    # (3010: done, but files in use go at the next restart)
-    return (f"$p = Start-Process msiexec.exe -ArgumentList '/x {code} /qn /norestart' -Wait -PassThru; "
+def _ps_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _uninstall_ps(exe: str, args: str) -> str:
+    # 3010: done, but files in use go at the next restart
+    return (f"$p = Start-Process -FilePath {_ps_quote(exe)} -ArgumentList {_ps_quote(args)} -Wait -PassThru; "
             "$global:LASTEXITCODE = $p.ExitCode; "
             "if ($p.ExitCode -eq 3010) { Write-Host '  done; some files go at the next restart'; "
             "$global:LASTEXITCODE = 0 }")
 
 
+def _msi_uninstall_ps(code: str) -> str:
+    # MSIRESTARTMANAGERCONTROL=Disable: Windows Installer would otherwise close
+    # programs using the files, which closed the terminal running setup (setup
+    # took that for Ctrl+C and said "Cancelled"). Files in use go at the next
+    # restart instead.
+    return _uninstall_ps("msiexec.exe", f"/x {code} /qn /norestart MSIRESTARTMANAGERCONTROL=Disable")
+
+
 def queue_package_removal(ctx: Context, spec: dict, name: str, ident: str, last: bool, older: bool) -> None:
-    """Queues a winget package's removal: through its MSI when spec's `arp`
-    names its Programs and Features entry (winget run elevated doesn't always
-    find packages it lists otherwise, like PowerShell's MSI), else winget."""
+    """Queues a winget package's removal: through its Programs and Features
+    entries when spec's `arp` names them (winget run elevated doesn't always
+    find packages it lists otherwise, like PowerShell's), else winget."""
     what = f"the older {name}" if older else name
-    entries = msi_entries(spec["arp"]) if spec.get("arp") else []
-    for display, version, code in entries:
-        ctx.queue_admin(f"Remove {what} ({display} {version})", _msi_uninstall_ps(code), last)
+    entries = arp_entries(spec["arp"]) if spec.get("arp") else []
+    for display, version, ps in entries:
+        ctx.queue_admin(f"Remove {what} ({display} {version})", ps, last)
     if entries:
         return
     for pid in winget_match(ctx, spec) or [ident]:
@@ -1134,8 +1155,13 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
     tag, name, url = latest["release"]
     path = download(ctx, url, name)
     if name.endswith(".msixbundle"):
-        ctx.system(["powershell", "-NoProfile", "-Command", f"Add-AppxPackage -Path '{path}'"],
+        # Setup usually runs inside Windows Terminal, which can't be replaced
+        # while it runs: the update then applies when it next starts
+        ctx.system(["powershell", "-NoProfile", "-Command",
+                    f"Add-AppxPackage -Path '{path}' -DeferRegistrationWhenPackagesAreInUse"],
                    f"installing {prog['name']}")
+        if prog["id"] == "terminal" and os.environ.get("WT_SESSION"):
+            print(f"  {prog['name']} updates when you next start it")
         return
     staging = staging_dir(ctx, pid)
     unpack(path, staging, command)
@@ -1324,6 +1350,24 @@ def expose_dir(ctx: Context, folder: Path | None) -> None:
         add_user_path(ctx, str(folder))
 
 
+def opam_pin_below(ctx: Context, pkg: str, below: str) -> list[str] | None:
+    """The `opam pin` command holding pkg at its newest version below `below`
+    (None if it's pinned already)."""
+    rc, pins = _rc(["opam", "pin", "list", "--short"])
+    if rc == 0 and pkg in pins.split():
+        return None
+    rc, out = _rc(["opam", "show", pkg, "--field=all-versions"])
+    limit = version_tuple(below)
+    # (plain releases only: no 3.24.0~alpha1)
+    versions = [v for v in re.split(r"[\s,]+", out.strip().strip('"'))
+                if re.fullmatch(r"\d+(?:\.\d+)+", v) and older(version_tuple(v), limit)]
+    if rc != 0 or not versions:
+        raise SetupError(f"no {pkg} release below {below} in opam")
+    best = max(versions, key=version_tuple)
+    print(f"  holding {pkg} at {best} (below {below}; `opam pin remove {pkg}` lifts it)")
+    return ["opam", "pin", "add", "--yes", "--no-action", pkg, best]
+
+
 def install_via(ctx: Context, prog: dict, spec: dict) -> None:
     (tool, packages), = spec["via"].items()
     packages = packages.split()
@@ -1353,11 +1397,27 @@ def install_via(ctx: Context, prog: dict, spec: dict) -> None:
             cmds.append(["opam", "init", "--yes", "--no-setup", "--bare"])
         if "default" not in switches.split():  # (also after an init whose switch failed)
             cmds.append(["opam", "switch", "create", "default", "ocaml>=4.05.0", "--yes"])
+        for cmd in cmds:
+            ctx.system(cmd, f"installing with {tool}")
+        cmds = []
+        # opam_below = { pkg = "version" }: pinned to its newest release below
+        # that, for packages that broke something (stdune 3.25 and ocaml-lsp-server)
+        for pkg, below in spec.get("opam_below", {}).items():
+            pin = opam_pin_below(ctx, pkg, below)
+            if pin:
+                cmds.append(pin)
         cmds.append(["opam", "install", "--yes", *packages])
     elif tool == "cs":
         cmds = [["cs", "install", *packages]]
     elif tool == "luarocks":
         cmds = [["luarocks", "install", "--local", p] for p in packages]
+        # Windows' luarocks.exe, with no config, takes itself for the Lua
+        # interpreter: its `-e` checks then fail and installed scripts get no
+        # .bat launcher. lua_dir in the user config points it at the real Lua.
+        lua = shutil.which("lua")
+        if WINDOWS and lua and run_quiet(["luarocks", "config", "lua_interpreter"]).strip() != "lua.exe":
+            cmds.insert(0, ["luarocks", "config", "--scope", "user", "lua_dir",
+                            str(Path(lua).parent.parent)])
     else:
         raise SetupError(f"unknown install tool {tool!r}")
     for cmd in cmds:

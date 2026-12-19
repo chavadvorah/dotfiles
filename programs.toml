@@ -27,6 +27,9 @@
 #            installers that don't add themselves to PATH when run silently:
 #            added to the user PATH. Without it, a package install whose
 #            command still isn't on PATH counts as failed.
+#   opam_below  { package = "version" }: with an opam install, that package is
+#            pinned to its newest release below version (a dependency that
+#            broke the program); `opam pin remove <package>` lifts it
 #   arp      (Windows) regex for the Programs and Features name of an MSI
 #            install: old copies are removed with msiexec instead of winget
 #   replaces winget / choco ids an older install may have (an id ending in *
@@ -197,7 +200,7 @@ repo = "PowerShell/PowerShell"
 [program.windows]
 release = { asset = 'PowerShell-[\d.]+-win-x64\.zip$' }
 replaces = { winget = "Microsoft.PowerShell" }
-arp = '^PowerShell 7-x64$'   # its MSI (elevated winget doesn't find it); not the preview
+arp = '^PowerShell 7(\.[\d.]+)?-x64$'   # its MSI and setup .exe (elevated winget doesn't find them); not the preview
 [program.linux]
 release = { asset = 'powershell-[\d.]+-linux-x64\.tar\.gz$' }
 pkg = { aur = "powershell-bin" }
@@ -849,8 +852,10 @@ optional = true
 command = "ocamllsp"
 [program.windows]
 via = { opam = "ocaml-lsp-server" }
+opam_below = { stdune = "3.25" }   # 1.26.1 calls Pid.of_int, which stdune 3.25 renamed
 [program.linux]
 via = { opam = "ocaml-lsp-server" }
+opam_below = { stdune = "3.25" }
 
 [[program]]
 id = "fortls"
