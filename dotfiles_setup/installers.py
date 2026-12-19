@@ -229,6 +229,7 @@ class Context:
         self.assume_yes = False              # --yes: package managers don't ask either
         self.log_path: Path | None = None    # the tools' full output, this run
         self._log = None
+        self.admin_failed: list[str] = []    # admin steps that failed
         if WINDOWS:
             ps = _windows_ps_module_path()
             if ps:
@@ -511,7 +512,7 @@ def expose(ctx: Context, bin_dir: Path, dest: Path, command: str) -> None:
         # An update can change the folder (cmake-4.5.1-... -> cmake-4.5.2-...):
         # the old version's entry goes
         remove_user_path(ctx, dest, missing_only=True)
-        add_user_path(ctx, str(bin_dir))
+        add_user_path(ctx, str(bin_dir), command)
         return
     ctx.linkdir.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ctx.linkdir) + os.pathsep + os.environ["PATH"]
@@ -529,7 +530,10 @@ def expose(ctx: Context, bin_dir: Path, dest: Path, command: str) -> None:
             print(f"  {link} isn't a link; left alone")
 
 
-def add_user_path(ctx: Context, folder: str) -> None:
+def add_user_path(ctx: Context, folder: str, command: str | None = None) -> None:
+    """Adds folder to the user PATH; with command, ahead of any other user
+    PATH folder that has that command (Program Files\\dotnet, say), so the new
+    copy is the one that runs."""
     if ctx.test_mode:
         with open(ctx.home / "dotfiles-path.txt", "a", encoding="utf-8") as f:
             f.write(folder + "\n")
@@ -541,13 +545,31 @@ def add_user_path(ctx: Context, folder: str) -> None:
             value, kind = winreg.QueryValueEx(key, "Path")
         except FileNotFoundError:
             value, kind = "", winreg.REG_EXPAND_SZ
-        parts = [p for p in value.split(";") if p]
-        if any(p.rstrip("\\").lower() == folder.rstrip("\\").lower() for p in parts):
+        parts, rival = path_with(value, folder, command)
+        if parts is None:
             return
-        parts.append(folder)
         winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts))
     broadcast_environment_change()
-    print(f"  added to your PATH: {folder}")
+    print(f"  added to your PATH{', ahead of ' + rival if rival else ''}: {folder}")
+
+
+def path_with(value: str, folder: str, command: str | None) -> tuple[list | None, str | None]:
+    """A PATH value's entries with folder added (None: already right), and the
+    entry it went ahead of: the first other folder holding command."""
+    same = lambda p: p.rstrip("\\").lower() == folder.rstrip("\\").lower()
+    parts = [p for p in value.split(";") if p]
+    rival = next((p for p in parts if command and not same(p)
+                  and (Path(os.path.expandvars(p)) / (command + EXE)).is_file()), None)
+    at = next((i for i, p in enumerate(parts) if same(p)), None)
+    if at is not None and (rival is None or at < parts.index(rival)):
+        return None, None
+    # (an entry of ours behind the rival moves ahead of it)
+    parts = [p for p in parts if not same(p)]
+    if rival is None:
+        parts.append(folder)
+    else:
+        parts.insert(parts.index(rival), folder)
+    return parts, rival
 
 
 def set_user_env(ctx: Context, name: str, value: str) -> None:
@@ -606,6 +628,51 @@ def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
             os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
             return
     raise SetupError(f"installed, but {prog['command']} isn't on PATH")
+
+
+def registry_path_list() -> str:
+    """The PATH a new terminal gets: system PATH, then user PATH (Windows)."""
+    return ";".join(os.path.expandvars(p) for p in registry_path() if p)
+
+
+def our_copy(ctx: Context, prog: dict) -> tuple[Path, tuple | None] | None:
+    """(program, version) of the copy in the dotfiles folder, if there is one."""
+    dest = ctx.root / prog["id"]
+    if not dest.is_dir():
+        return None
+    for depth in range(4):
+        for ext in ([EXE, ".cmd", ".bat"] if WINDOWS else [""]):
+            hits = sorted(dest.glob("*/" * depth + prog["command"] + ext))
+            if hits:
+                return hits[0], installed_version(prog, str(hits[0]))
+    return None
+
+
+def take_over(ctx: Context, prog: dict, spec: dict, exe: Path) -> None:
+    """The dotfiles copy is current but another runs first: put ours ahead on
+    PATH and remove the other the way a fresh install would."""
+    dest = ctx.root / prog["id"]
+    expose(ctx, exe.parent, dest, prog["command"])
+    remove_old_copies(ctx, prog, spec)
+    after_move(ctx, prog, dest)
+
+
+def runs_first(command: str) -> str | None:
+    """Which copy of command a new terminal would run."""
+    return shutil.which(command, path=registry_path_list()) if WINDOWS else shutil.which(command)
+
+
+def ours_runs(ctx: Context, prog: dict) -> str | None:
+    """None if a new terminal runs the dotfiles copy; else what runs instead."""
+    path = runs_first(prog["command"])
+    if not path or ctx.test_mode:
+        return None
+    try:
+        if ctx.root in Path(path).resolve().parents:
+            return None
+    except OSError:
+        return None
+    return f"installed, but {Path(path).parent} still comes first on PATH"
 
 
 def refresh_path_from_registry() -> None:
@@ -823,6 +890,62 @@ def detect_origin(ctx: Context, spec: dict, path: str | None) -> Origin:
     return Origin("file", str(p)) if is_file else Origin("other", str(p.parent))
 
 
+def msi_entries(pattern: str) -> list[tuple[str, str, str]]:
+    """(name, version, product code) of MSI installs whose Programs and Features
+    name matches pattern (Windows)."""
+    if not WINDOWS:
+        return []
+    import winreg
+    found = []
+    for root, sub in ((winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                      (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall")):
+        try:
+            key = winreg.OpenKey(root, sub)
+        except OSError:
+            continue
+        with key:
+            for i in range(winreg.QueryInfoKey(key)[0]):
+                try:
+                    with winreg.OpenKey(key, winreg.EnumKey(key, i)) as entry:
+                        values = {}
+                        for name in ("DisplayName", "DisplayVersion", "UninstallString"):
+                            try:
+                                values[name] = str(winreg.QueryValueEx(entry, name)[0])
+                            except OSError:
+                                values[name] = ""
+                except OSError:
+                    continue
+                code = re.search(r"msiexec(?:\.exe)?\s+/[xi]\s*(\{[0-9A-Fa-f-]{36}\})", values["UninstallString"], re.I)
+                if code and re.search(pattern, values["DisplayName"]):
+                    found.append((values["DisplayName"], values["DisplayVersion"], code.group(1)))
+    return found
+
+
+def _msi_uninstall_ps(code: str) -> str:
+    # (3010: done, but files in use go at the next restart)
+    return (f"$p = Start-Process msiexec.exe -ArgumentList '/x {code} /qn /norestart' -Wait -PassThru; "
+            "$global:LASTEXITCODE = $p.ExitCode; "
+            "if ($p.ExitCode -eq 3010) { Write-Host '  done; some files go at the next restart'; "
+            "$global:LASTEXITCODE = 0 }")
+
+
+def queue_package_removal(ctx: Context, spec: dict, name: str, ident: str, last: bool, older: bool) -> None:
+    """Queues a winget package's removal: through its MSI when spec's `arp`
+    names its Programs and Features entry (winget run elevated doesn't always
+    find packages it lists otherwise, like PowerShell's MSI), else winget."""
+    what = f"the older {name}" if older else name
+    entries = msi_entries(spec["arp"]) if spec.get("arp") else []
+    for display, version, code in entries:
+        ctx.queue_admin(f"Remove {what} ({display} {version})", _msi_uninstall_ps(code), last)
+    if entries:
+        return
+    for pid in winget_match(ctx, spec) or [ident]:
+        ctx.queue_admin(f"Remove {what} (winget {pid})",
+                        f"winget uninstall --id {pid} -e --silent --accept-source-agreements "
+                        "--disable-interactivity", last)
+
+
 def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
     """After a new copy is in place: removes every older copy on PATH that a
     package manager or a plain file put there, so it can't come first.
@@ -836,10 +959,7 @@ def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
             ctx.queue_admin(f"Remove the older {name} (Chocolatey {o.ident})",
                             f"choco uninstall {o.ident} -y --no-progress", last)
         elif o.kind == "winget":
-            for pid in winget_match(ctx, spec) or [o.ident]:
-                ctx.queue_admin(f"Remove the older {name} (winget {pid})",
-                                f"winget uninstall --id {pid} -e --silent --accept-source-agreements "
-                                "--disable-interactivity", last)
+            queue_package_removal(ctx, spec, name, o.ident, last, older=True)
         elif o.kind == "file":
             files = [path] + [path.with_name(c + EXE) for c in prog.get("companions", [])]
             for f in files:
@@ -1355,10 +1475,7 @@ def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=N
         remove_user_path(ctx, dest)
         _delete(ctx, dest)
     elif o.kind == "winget":
-        for pid in winget_match(ctx, spec) or [o.ident]:
-            ctx.queue_admin(f"Remove {name} (winget {pid})",
-                            f"winget uninstall --id {pid} -e --silent --accept-source-agreements "
-                            "--disable-interactivity", last)
+        queue_package_removal(ctx, spec, name, o.ident, last, older=False)
         ctx.removed_dirs.add(str(p.parent).rstrip("\\").lower())
     elif o.kind == "choco":
         ctx.queue_admin(f"Remove {name} (Chocolatey {o.ident})",
@@ -1440,18 +1557,25 @@ def run_admin_batch(ctx: Context) -> bool:
             "iex ((New-Object Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))",
             "$env:Path += ';' + \"$env:ProgramData\\chocolatey\\bin\"",
         ]
+    ctx.cache.mkdir(parents=True, exist_ok=True)
+    script, log = ctx.cache / "admin-steps.ps1", ctx.cache / "admin-steps.log"
+    failed_file = ctx.cache / "admin-steps.failed"
     for description, ps, _ in steps:
-        lines.append(f"Write-Host '> {description.replace(chr(39), chr(39) * 2)}'")
-        lines.append(ps)
+        quoted = description.replace("'", "''")
+        # Each step's exit code (or exception) is checked; failures are listed
+        # in a file this process reads afterwards
+        lines += [f"Write-Host '> {quoted}'", "$global:LASTEXITCODE = 0",
+                  "try {", ps, "} catch { Write-Host \"  $_\"; $global:LASTEXITCODE = 1 }",
+                  f"if ($LASTEXITCODE) {{ Write-Host \"  failed: exit code $LASTEXITCODE\"; "
+                  f"Add-Content -LiteralPath '{failed_file}' -Value '{quoted}' }}"]
     print("\nAdmin steps (one administrator prompt):")
     for description, _, _ in steps:
         print(f"  - {description}")
     if ctx.test_mode:
         print("  (test mode) not run. Script:\n    " + "\n    ".join(lines))
         return True
-    ctx.cache.mkdir(parents=True, exist_ok=True)
-    script, log = ctx.cache / "admin-steps.ps1", ctx.cache / "admin-steps.log"
     log.unlink(missing_ok=True)
+    failed_file.unlink(missing_ok=True)
     script.write_text("\n".join([f"Start-Transcript -Path '{log}' | Out-Null", *lines,
                                  "Stop-Transcript | Out-Null"]), encoding="utf-8")
     args = f"-NoProfile -ExecutionPolicy Bypass -File \"{script}\""
@@ -1465,4 +1589,7 @@ def run_admin_batch(ctx: Context) -> bool:
         print("  admin prompt declined or failed: skipped")
         return False
     refresh_path_from_registry()
+    if failed_file.exists():
+        ctx.admin_failed = [l for l in failed_file.read_text(encoding="utf-8-sig").splitlines() if l]
+        return False
     return True

@@ -126,6 +126,12 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   questions (makepkg, removals without `--yes`) get the terminal as usual.
 - Where nvm-windows manages Node, Node is installed and updated through nvm,
   and other Node copies are removed.
+- A new copy counts as installed only once it's the one a new terminal runs;
+  the summary says which copy comes first otherwise. If the dotfiles copy is
+  current but another runs first, the item offers **fix PATH**: the dotfiles
+  folder goes ahead of the other on the user PATH, and a package-manager copy
+  is removed (by its MSI where winget can't, as with PowerShell's). Failed
+  admin steps are listed by name.
 - Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.

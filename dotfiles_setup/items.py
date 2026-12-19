@@ -42,6 +42,7 @@ class Item:
     remove: Callable | None = None  # removes it (None: can't be removed here)
     removing: bool = False         # marked for removal (red ✗)
     base_locked: bool = False
+    verify: Callable | None = None  # after the run: None if fine, else what's wrong
 
     @property
     def upgradable(self) -> bool:
@@ -245,6 +246,18 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
         item.needs = {}
         item.note = "nvm install lts, nvm use lts; other Node copies are removed"
 
+    # A copy in the dotfiles folder only counts once it's what a new terminal runs
+    item.verify = lambda c: inst.ours_runs(c, prog) if (c.root / prog["id"]).exists() else None
+    other_first = WINDOWS and info["path"] and ctx.root not in Path(info["path"]).resolve().parents
+    ours = inst.our_copy(ctx, prog) if other_first else None
+    if ours and not inst.older(ours[1], latest):
+        # Current already, but another copy comes first on PATH: fix that, no reinstall
+        item.status = (f"{version_text(ours[1])} in dotfiles, but {version_text(v)} runs first"
+                       f"  ({Path(info['path']).parent})")
+        item.tone, item.checked, item.locked = "update", True, False
+        item.methods, item.method_keys, item.method, item.needs = ["fix PATH"], ["takeover"], 0, {}
+        item.note = "Puts the dotfiles copy first on PATH; the other copy is removed if a package manager installed it"
+
     def run(it: Item, c: Context) -> None:
         method = it.method_keys[it.method]
         # An earlier item may have brought it along (LuaRocks comes with Lua on Windows)
@@ -261,6 +274,8 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
             inst.install_via(c, prog, spec)
         elif method == "nvm":
             inst.update_with_nvm(c, prog, spec)
+        elif method == "takeover":
+            inst.take_over(c, prog, spec, ours[0])
         elif method == "upgrade":  # its package manager updates it where it is
             inst.install_pkg(c, prog, spec, upgrade=True)
         else:
@@ -721,13 +736,18 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
             results.append((i, "cancelled"))
             cancelled = True
     admin_ok = not cancelled and inst.run_admin_batch(ctx)
-    if admin_ok:
+    if admin_ok or ctx.admin_failed:
         inst.prune_user_path(ctx)
+    # A new copy only counts once it's the one a new terminal runs
+    results = [(i, i.verify(ctx) or outcome if outcome == "done" and i.verify else outcome)
+               for i, outcome in results]
 
     print("\nSummary")
     for i, outcome in results:
         print(f"  {'✓' if outcome in ('done', 'removed') else '✗'} {i.label}: {outcome}")
-    if ctx.admin_lines and not admin_ok:
+    for description in ctx.admin_failed:
+        print(f"  ✗ admin step failed: {description}")
+    if ctx.admin_lines and not admin_ok and not ctx.admin_failed:
         print("  ✗ admin steps " + ("skipped" if cancelled else "didn't run"))
     if ctx.log_path:
         print(f"\nFull output: {ctx.log_path}")

@@ -44,6 +44,8 @@ def _outdated_program(ctx: Context, prog: dict, spec: dict, info: dict,
         return None
 
     item = program_item(ctx, prog, spec, info)
+    if item.method_keys == ["takeover"]:  # current in dotfiles, but another copy runs first
+        return item
     where = f"  ({origin.text()})"
     if origin.kind == "nvm":
         if not newer:

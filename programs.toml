@@ -27,6 +27,8 @@
 #            installers that don't add themselves to PATH when run silently:
 #            added to the user PATH. Without it, a package install whose
 #            command still isn't on PATH counts as failed.
+#   arp      (Windows) regex for the Programs and Features name of an MSI
+#            install: old copies are removed with msiexec instead of winget
 #   replaces winget / choco ids an older install may have (an id ending in *
 #            matches every id that starts with the rest). Whatever older copy
 #            is on PATH (winget, Chocolatey, a file in ~/.local/bin) is removed
@@ -195,6 +197,7 @@ repo = "PowerShell/PowerShell"
 [program.windows]
 release = { asset = 'PowerShell-[\d.]+-win-x64\.zip$' }
 replaces = { winget = "Microsoft.PowerShell" }
+arp = '^PowerShell 7-x64$'   # its MSI (elevated winget doesn't find it); not the preview
 [program.linux]
 release = { asset = 'powershell-[\d.]+-linux-x64\.tar\.gz$' }
 pkg = { aur = "powershell-bin" }
