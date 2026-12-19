@@ -43,6 +43,7 @@ class Item:
     removing: bool = False         # marked for removal (red ✗)
     base_locked: bool = False
     verify: Callable | None = None  # after the run: None if fine, else what's wrong
+    verify_removed: Callable | None = None  # same, after a removal
 
     @property
     def upgradable(self) -> bool:
@@ -199,6 +200,10 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
         # (VS Build Tools and Store apps: their own installers remove them)
         path = info["path"]
         item.remove = lambda it, c: inst.uninstall_program(c, prog, spec, path, info["version"])
+        # (same file, same version: still there; nvm's link now runs another Node)
+        item.verify_removed = lambda c: (
+            f"still installed ({path})" if not c.test_mode and Path(path).exists()
+            and inst.installed_version(prog, path) == info["version"] else None)
     # Arch: its packages (official or AUR) are current, and `yay -Syu` keeps them so
     if label["pkg"] in ("pacman", "aur"):
         item.method = methods.index("pkg")
@@ -741,6 +746,9 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     # A new copy only counts once it's the one a new terminal runs
     results = [(i, i.verify(ctx) or outcome if outcome == "done" and i.verify else outcome)
                for i, outcome in results]
+    # ... and a removal once it's gone (a failed admin step leaves it in place)
+    results = [(i, i.verify_removed(ctx) or outcome if outcome == "removed" and i.verify_removed
+                else outcome) for i, outcome in results]
 
     print("\nSummary")
     for i, outcome in results:

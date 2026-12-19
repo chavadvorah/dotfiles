@@ -252,7 +252,8 @@ class Context:
     def queue_admin(self, description: str, powershell: str, last: bool = False) -> None:
         """last: run after every other admin step (removing the PowerShell
         that may be running this)."""
-        if not any(d == description for d, _, _ in self.admin_lines):
+        # (same step twice: Lua and LuaRocks are one winget package)
+        if not any(d == description or p == powershell for d, p, _ in self.admin_lines):
             self.admin_lines.append((description, powershell, last))
 
     def system(self, cmd: list[str], description: str, interactive: bool = False,
@@ -951,17 +952,35 @@ def _msi_uninstall_ps(code: str) -> str:
     return _uninstall_ps("msiexec.exe", f"/x {code} /qn /norestart MSIRESTARTMANAGERCONTROL=Disable")
 
 
-def queue_package_removal(ctx: Context, spec: dict, name: str, ident: str, last: bool, older: bool) -> None:
-    """Queues a winget package's removal: through its Programs and Features
-    entries when spec's `arp` names them (winget run elevated doesn't always
-    find packages it lists otherwise, like PowerShell's), else winget."""
+def winget_user_scope(path: str | Path) -> bool:
+    """A winget package installed for this user only (portable and zip
+    packages, under %LOCALAPPDATA%\\Microsoft\\WinGet): winget refuses to
+    remove those from an administrator prompt."""
+    base = (Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet").resolve()
+    p = Path(path)
+    return any(base == q or base in q.parents for q in (p, p.resolve()))
+
+
+def queue_package_removal(ctx: Context, spec: dict, name: str, ident: str, last: bool, older: bool,
+                          path: str | Path | None = None) -> None:
+    """Removes a winget package: user-scope ones right away (no admin);
+    others in the admin batch, through their Programs and Features entries
+    when spec's `arp` names them (winget run elevated doesn't always find
+    packages it lists otherwise, like PowerShell's), else winget."""
     what = f"the older {name}" if older else name
+    ids = winget_match(ctx, spec) or [ident]
+    if path and winget_user_scope(path):
+        for pid in ids:
+            ctx.system(["winget", "uninstall", "--id", pid, "-e", "--scope", "user", "--silent",
+                        "--accept-source-agreements", "--disable-interactivity"],
+                       f"removing {what} (winget {pid})")
+        return
     entries = arp_entries(spec["arp"]) if spec.get("arp") else []
     for display, version, ps in entries:
         ctx.queue_admin(f"Remove {what} ({display} {version})", ps, last)
     if entries:
         return
-    for pid in winget_match(ctx, spec) or [ident]:
+    for pid in ids:
         ctx.queue_admin(f"Remove {what} (winget {pid})",
                         f"winget uninstall --id {pid} -e --silent --accept-source-agreements "
                         "--disable-interactivity", last)
@@ -980,7 +999,7 @@ def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
             ctx.queue_admin(f"Remove the older {name} (Chocolatey {o.ident})",
                             f"choco uninstall {o.ident} -y --no-progress", last)
         elif o.kind == "winget":
-            queue_package_removal(ctx, spec, name, o.ident, last, older=True)
+            queue_package_removal(ctx, spec, name, o.ident, last, older=True, path=path)
         elif o.kind == "file":
             files = [path] + [path.with_name(c + EXE) for c in prog.get("companions", [])]
             for f in files:
@@ -1492,6 +1511,12 @@ def uninstall_via(ctx: Context, prog: dict, spec: dict, path: Path, version) -> 
     if tool == "go":  # no uninstall: `go install` only wrote the binary
         _delete(ctx, path)
         return
+    # (removed in the same run with ghcup or opam's root, which held it)
+    gone = {"ghcup": lambda: not ghcup_bin().exists(),
+            "opam": lambda: not path.exists()}
+    if tool in gone and gone[tool]():
+        print(f"  already removed with {tool}")
+        return
     if not shutil.which(tool):
         raise SetupError(f"{tool} isn't on PATH; it's needed to remove {prog['name']}")
     if tool == "npm":
@@ -1520,6 +1545,16 @@ def uninstall_via(ctx: Context, prog: dict, spec: dict, path: Path, version) -> 
 def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=None) -> None:
     """Removes the copy of a program that runs now, through what installed it."""
     p = Path(path)
+    if spec.get("release", {}).get("source") == "ghcup":
+        uninstall_ghcup(ctx)
+        return
+    if prog["id"] == "opam":
+        # opam's root holds the compilers and every package it built
+        root = run_quiet(["opam", "var", "root"]).strip().splitlines()
+        root = Path(root[-1]) if root and os.path.isabs(root[-1]) else (
+            Path(os.environ.get("LOCALAPPDATA", "")) / "opam" if WINDOWS else Path.home() / ".opam")
+        if root.exists():
+            _delete(ctx, root)
     o = detect_origin(ctx, spec, path)
     name = prog["name"]
     last = prog["id"] == "pwsh"  # (may be running this)
@@ -1535,7 +1570,7 @@ def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=N
         remove_user_path(ctx, dest)
         _delete(ctx, dest)
     elif o.kind == "winget":
-        queue_package_removal(ctx, spec, name, o.ident, last, older=False)
+        queue_package_removal(ctx, spec, name, o.ident, last, older=False, path=p)
         ctx.removed_dirs.add(str(p.parent).rstrip("\\").lower())
     elif o.kind == "choco":
         ctx.queue_admin(f"Remove {name} (Chocolatey {o.ident})",
@@ -1551,7 +1586,18 @@ def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=N
     elif o.kind == "nvm":
         if not version:
             raise SetupError("its version is unknown; remove it with `nvm uninstall <version>`")
+        # (the version in use: switch to the newest other one first, if any)
+        others = [v for v in re.findall(r"(\d+\.\d+\.\d+)", run_quiet(["nvm", "list"]))
+                  if version_tuple(v) != tuple(version)]
+        if others:
+            ctx.system(["nvm", "use", max(others, key=version_tuple)], "switching Node")
         ctx.system(["nvm", "uninstall", version_text(version)], f"removing Node {version_text(version)}")
+        # (nvm-windows exits 0 even when it couldn't: a running node.exe stays)
+        home = os.environ.get("NVM_HOME") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "nvm")
+        left = Path(home) / f"v{version_text(version)}"
+        if not ctx.test_mode and left.exists():
+            raise SetupError(f"Node {version_text(version)} is still running: close what runs it, "
+                             f"then delete {left}")
     elif "via" in spec:
         uninstall_via(ctx, prog, spec, p, version)
     elif o.kind == "file":
@@ -1562,6 +1608,40 @@ def uninstall_program(ctx: Context, prog: dict, spec: dict, path: str, version=N
         raise SetupError("it's part of Git for Windows")
     else:
         raise SetupError(f"can't tell what installed it ({o.ident or path}); remove it yourself")
+
+
+def uninstall_ghcup(ctx: Context) -> None:
+    """ghcup nuke, plus what its installer set up around it (the steps of
+    the "Uninstall Haskell.ps1" it puts on the Windows desktop, which waits
+    for a key)."""
+    if shutil.which("ghcup") or (ghcup_bin() / ("ghcup" + EXE)).exists():
+        ctx.system([shutil.which("ghcup") or str(ghcup_bin() / ("ghcup" + EXE)), "nuke"], "removing ghcup, GHC and cabal")
+    if not WINDOWS:
+        return
+    import winreg
+    cabal = None
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        for var in ("GHCUP_INSTALL_BASE_PREFIX", "GHCUP_MSYS2", "CABAL_DIR"):
+            try:
+                value = winreg.QueryValueEx(key, var)[0]
+            except FileNotFoundError:
+                continue
+            cabal = value if var == "CABAL_DIR" else cabal
+            if ctx.test_mode:
+                print(f"  (test mode) would unset {var}")
+            else:
+                winreg.DeleteValue(key, var)
+            os.environ.pop(var, None)
+    remove_user_path(ctx, ghcup_bin())
+    desktop = Path.home() / "Desktop"
+    leftovers = [ghcup_bin().parent, Path(cabal) if cabal else None] + [
+        desktop / f for f in ("Uninstall Haskell.ps1", "Mingw haskell shell.lnk",
+                              "Install GHC dev dependencies.lnk", "Mingw package management docs.url")]
+    for f in leftovers:
+        if f and f.exists():
+            _delete(ctx, f)
+    broadcast_environment_change()
 
 
 def linux_package_manager() -> str | None:
