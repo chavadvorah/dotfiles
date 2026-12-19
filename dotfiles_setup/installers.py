@@ -103,6 +103,17 @@ def _took(seconds: float) -> str:
     return f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
 
 
+def resolve(cmd):
+    """cmd with its program's full path on Windows: starting a bare name only
+    finds .exe files there, so npm (npm.cmd) and gradle (gradle.bat) wouldn't
+    start ("file not found")."""
+    if WINDOWS and not isinstance(cmd, str) and cmd and not os.path.isabs(cmd[0]):
+        found = shutil.which(cmd[0])
+        if found:
+            return [found, *cmd[1:]]
+    return cmd
+
+
 def stream(ctx, cmd, label: str, ok_if: str | None = None, **kwargs) -> None:
     """Runs cmd showing one line that follows its output, then a result line.
     The full output goes to the run's log; on failure its last lines and the
@@ -129,7 +140,7 @@ def stream(ctx, cmd, label: str, ok_if: str | None = None, **kwargs) -> None:
 
     show("")
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+        proc = subprocess.Popen(resolve(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
     except OSError as e:
         if tty:
             sys.stdout.write("\r\x1b[K")
@@ -267,7 +278,7 @@ class Context:
             stream(self, cmd, description, ok_if=ok_if, **kwargs)
             return
         print(f"  {description}: {' '.join(cmd)}", flush=True)
-        result = subprocess.run(cmd, **kwargs)
+        result = subprocess.run(resolve(cmd), **kwargs)
         if result.returncode != 0:
             raise SetupError(f"{cmd[0]} exited with code {result.returncode}")
 
@@ -318,7 +329,7 @@ def older(v: tuple | None, latest: tuple | None) -> bool:
 
 def run_quiet(cmd: list[str], timeout: int = 20) -> str:
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        out = subprocess.run(resolve(cmd), capture_output=True, text=True, timeout=timeout,
                              stdin=subprocess.DEVNULL, errors="replace")
         return (out.stdout or "") + (out.stderr or "")
     except Exception:
@@ -843,7 +854,7 @@ def winget_match(ctx: Context, spec: dict) -> list[str]:
 
 def _rc(cmd: list[str]) -> tuple[int, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, errors="replace")
+        r = subprocess.run(resolve(cmd), capture_output=True, text=True, timeout=30, errors="replace")
         return r.returncode, r.stdout.strip()
     except Exception:
         return 1, ""
