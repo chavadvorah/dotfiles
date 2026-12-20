@@ -280,6 +280,7 @@ none (as in WSL), it installs one into a separate cache folder
 - Program state and history: `vifminfo.json`, Claude's history, sessions and
   caches; `~/.claude/skills` (synced by claude.ai).
 - `vifm/colors`: a clone of github.com/vifm/vifm-colors; `install` clones it.
+  Only `catppuccin.vifm`, which vifm-colors lacks, is tracked.
 - Arch leftovers replaced by the shared configs: `.vimrc` and
   `~/.config/nvim/coc-settings.json` (Vim + coc, now Neovim + `init.lua`).
 

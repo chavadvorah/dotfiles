@@ -46,11 +46,16 @@ repo    = "vifm/vifmrc"
 windows = "{APPDATA}/Vifm/vifmrc"
 linux   = "{XDG_CONFIG_HOME}/vifm/vifmrc"
 
-# Color schemes (vifmrc uses 'nord'): cloned on install, not stored here
+# Color schemes: cloned on install (before files are copied), not stored here
 [[clone]]
 url     = "https://github.com/vifm/vifm-colors"
 windows = "{APPDATA}/Vifm/colors"
 linux   = "{XDG_CONFIG_HOME}/vifm/colors"
+
+[[file]]
+repo    = "vifm/colors/catppuccin.vifm"        # vifmrc's scheme; not in vifm-colors
+windows = "{APPDATA}/Vifm/colors/catppuccin.vifm"
+linux   = "{XDG_CONFIG_HOME}/vifm/colors/catppuccin.vifm"
 
 # ─── Claude Code ────────────────────────────────────────────────────────────
 [[file]]
