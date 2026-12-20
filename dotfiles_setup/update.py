@@ -37,14 +37,18 @@ def _outdated_program(ctx: Context, prog: dict, spec: dict, info: dict,
         return program_item(ctx, prog, spec, info)
     origin = inst.detect_origin(ctx, spec, info["path"])
     v, latest = info["version"], info["latest"]
-    newer = inst.older(v, latest)
+    # (a dotfiles copy from before release tags were recorded: reinstalling records it)
+    newer = inst.older(v, latest) or bool(info.get("unrecorded") and latest
+                                         and origin.kind == "dotfiles")
     if origin.kind in ("pacman", "apt"):
         if newer:
             behind_system.append(f"{prog['name']} {version_text(v)} → {version_text(latest)}")
         return None
 
     item = program_item(ctx, prog, spec, info)
-    if item.method_keys == ["takeover"]:  # current in dotfiles, but another copy runs first
+    # Current, but another copy runs first: the dotfiles one (takeover), or a
+    # package's, behind another program's folder (demote)
+    if item.method_keys in (["takeover"], ["demote"]):
         return item
     where = f"  ({origin.text()})"
     if origin.kind == "nvm":

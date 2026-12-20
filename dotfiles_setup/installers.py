@@ -23,6 +23,7 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .tui import DIM, GREEN, RED, RESET, enable_vt, fit
 
@@ -209,7 +210,9 @@ def stream(ctx, cmd, label: str, ok_if: str | None = None, **kwargs) -> None:
     # (build steps run through cmd or sh: name the tool from the step instead)
     tool = label.split()[1] if label.startswith("$ ") and len(label.split()) > 1 else \
         Path(shown.split()[0] if isinstance(cmd, str) else cmd[0]).stem
-    raise SetupError(f"{tool} exited with code {rc}")
+    err = SetupError(f"{tool} exited with code {rc}")
+    err.returncode = rc
+    raise err
 
 
 # ─── Context ────────────────────────────────────────────────────────────────
@@ -237,6 +240,7 @@ class Context:
         self.lists: dict = {}       # package-manager listings, read once per run
         self.apt_updated = False
         self.removed_dirs: set[str] = set()  # folders old copies were removed from
+        self.programs: list = []             # (program, spec) offered here, for PATH checks
         self.assume_yes = False              # --yes: package managers don't ask either
         self.log_path: Path | None = None    # the tools' full output, this run
         self._log = None
@@ -337,7 +341,28 @@ def run_quiet(cmd: list[str], timeout: int = 20) -> str:
 
 
 def installed_version(prog: dict, path: str) -> tuple | None:
+    if prog.get("version_from") == "install":
+        return recorded_version(path)
     return program_version(prog, run_quiet([path, *prog.get("version_args", ["--version"])]))
+
+
+# Release installs record their tag here, for programs with no version flag
+VERSION_FILE = ".dotfiles-version"
+
+
+def recorded_version(path: str) -> tuple | None:
+    """The release tag setup recorded in the install folder holding path
+    (the program's folder or one above it), if any."""
+    p = Path(path)
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    for folder in list(p.parents)[:4]:
+        f = folder / VERSION_FILE
+        if f.is_file():
+            return version_tuple(f.read_text(encoding="utf-8").strip())
+    return None
 
 
 def vswhere(prop: str) -> str:
@@ -685,6 +710,149 @@ def ours_runs(ctx: Context, prog: dict) -> str | None:
     except OSError:
         return None
     return f"installed, but {Path(path).parent} still comes first on PATH"
+
+
+# ─── Other programs' folders ahead on PATH ──────────────────────────────────
+# Some installers put a whole toolbox on the system PATH, which comes before
+# the user PATH: Free Pascal's folder has its own make 3.82, gcc, ld, ...
+
+def _same_folder(a: str, b: str) -> bool:
+    return os.path.expandvars(a).rstrip("\\").lower() == os.path.expandvars(b).rstrip("\\").lower()
+
+
+def path_copies(command: str) -> list[Path]:
+    """Every copy of command a new terminal could run, first one first (Windows)."""
+    out, seen = [], set()
+    for folder in registry_path_list().split(";"):
+        key = folder.rstrip("\\").lower()
+        if not folder or key in seen:
+            continue
+        seen.add(key)
+        for ext in (EXE, ".cmd", ".bat"):
+            p = Path(folder) / (command + ext)
+            if p.is_file():
+                out.append(p)
+                break
+    return out
+
+
+def _own_copy_test(spec: dict) -> Callable[[Path], bool]:
+    """Whether a copy is the one this program's package installed, told by its
+    path: winget's package folder, Chocolatey's lib folder, `pkg_bin`."""
+    pkg = spec.get("pkg") or {}
+    parts = []
+    if pkg.get("winget"):
+        parts.append(f"\\winget\\packages\\{pkg['winget'].lower()}_")
+    if pkg.get("choco"):
+        parts.append(f"\\chocolatey\\lib\\{pkg['choco'].lower()}\\")
+    folders = spec.get("pkg_bin", [])
+    folders = [folders] if isinstance(folders, str) else folders
+    return lambda p: (any(s in str(p).lower() for s in parts)
+                      or any(_same_folder(str(p.parent), f) for f in folders))
+
+
+def _is_system_folder(folder: Path) -> bool:
+    windir = os.environ.get("SystemRoot", r"C:\Windows").rstrip("\\").lower()
+    f = str(folder).rstrip("\\").lower()
+    return f == windir or f.startswith(windir + "\\")
+
+
+def shadowing(ctx: Context, spec: dict, command: str) -> tuple[Path, Path] | None:
+    """(folder whose copy runs first, this program's own copy behind it), when
+    another folder's copy of command wins; None when the program's own copy
+    runs, or can't be told by its path. Windows' own folders are never moved."""
+    if not WINDOWS or ctx.test_mode:
+        return None
+    copies = path_copies(command)
+    mine = _own_copy_test(spec)
+    if len(copies) < 2 or mine(copies[0]):
+        return None
+    own = next((c for c in copies[1:] if mine(c)), None)
+    first = copies[0].parent
+    if own is None or _is_system_folder(first):
+        return None
+    try:
+        if ctx.root in first.resolve().parents or first.resolve() == ctx.root:
+            return None
+    except OSError:
+        return None
+    return first, own
+
+
+def shadowed_commands(folder: Path) -> list[str]:
+    """Commands in folder that a later PATH folder also has: what moving
+    folder to the end of PATH changes."""
+    later, after = [], False
+    for f in registry_path_list().split(";"):
+        if f and _same_folder(f, str(folder)):
+            after = True
+        elif f and after:
+            later.append(Path(f))
+    try:
+        names = sorted(p.stem for p in folder.iterdir()
+                       if p.suffix.lower() in (EXE, ".cmd", ".bat") and p.is_file())
+    except OSError:
+        return []
+    return [n for n in names
+            if any((d / (n + ext)).is_file() for d in later for ext in (EXE, ".cmd", ".bat"))]
+
+
+def folder_owner(ctx: Context, folder: Path) -> str | None:
+    """The offered program the folder belongs to, to name it: one whose only
+    copy on PATH is there (Free Pascal for FPC's bin, not the make and grep
+    it also holds)."""
+    for prog, _ in ctx.programs:
+        if not any((folder / (prog["command"] + ext)).is_file() for ext in (EXE, ".cmd", ".bat")):
+            continue
+        copies = path_copies(prog["command"])
+        if len(copies) == 1 and _same_folder(str(copies[0].parent), str(folder)):
+            return prog["name"]
+    return None
+
+
+def demote_folder(ctx: Context, folder: Path) -> None:
+    """Moves folder to the end of PATH, so other copies of its programs run
+    first: last on the user PATH (its own programs still run from there), and
+    off the system PATH (an admin step)."""
+    f = str(folder)
+    if ctx.test_mode:
+        print(f"  (test mode) would move to the end of PATH: {f}")
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            value, kind = "", winreg.REG_EXPAND_SZ
+        parts = [p for p in value.split(";") if p]
+        if not (parts and _same_folder(parts[-1], f)):
+            parts = [p for p in parts if not _same_folder(p, f)] + [f]
+            winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts))
+            broadcast_environment_change()
+            print(f"  moved to the end of your PATH: {f}")
+    if any(_same_folder(p, f) for p in machine_path_entries()):
+        # (user PATH first: its programs stay on PATH even if this step fails)
+        ctx.queue_admin(f"Remove {f} from the system PATH (now last on the user PATH)",
+                        _remove_machine_path_ps(f))
+
+
+def demote_new_shadows(ctx: Context, before: str) -> None:
+    """After installs: a folder this run put on PATH (system or user) that now
+    hides other programs' own copies goes to the end of PATH."""
+    if not WINDOWS or ctx.test_mode:
+        return
+    old = {p.rstrip("\\").lower() for p in before.split(";") if p}
+    done = set()
+    for prog, spec in ctx.programs:
+        hit = shadowing(ctx, spec, prog["command"])
+        if not hit or str(hit[0]).rstrip("\\").lower() in old | done:
+            continue
+        first, own = hit
+        owner = folder_owner(ctx, first)
+        print(f"\n── PATH: {first}{f' ({owner})' if owner else ''} hides {prog['name']} ({own.parent})")
+        demote_folder(ctx, first)
+        done.add(str(first).rstrip("\\").lower())
 
 
 def refresh_path_from_registry() -> None:
@@ -1203,6 +1371,7 @@ def install_release(ctx: Context, prog: dict, spec: dict, latest) -> None:
         renamed = hits[0].with_name(command + EXE)
         hits[0].rename(renamed)
         os.chmod(renamed, 0o755)
+    (staging / VERSION_FILE).write_text(tag + "\n", encoding="utf-8")
     dest = place(ctx, pid, staging)
     finish(ctx, prog, spec, dest, release.get("bin"))
 
@@ -1279,6 +1448,9 @@ def pkg_manager(spec: dict) -> str | None:
     return "apt" if manager == "apt" and "apt" in pkg else None
 
 
+WINGET_HASH_MISMATCH = 0x8A150011  # "Installer hash does not match"
+
+
 def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> None:
     """Installs with the package manager; upgrade=True updates the installed
     package in place instead (winget upgrade, choco upgrade, ...)."""
@@ -1292,8 +1464,20 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
         if "winget_override" in pkg and not upgrade:
             cmd += ["--override", pkg["winget_override"]]
         # (already there and current: winget says so and exits with 0x8A15002B)
-        ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']} with winget",
-                   ok_if=r"No available upgrade found")
+        label = f"{'updating' if upgrade else 'installing'} {prog['name']} with winget"
+        try:
+            ctx.system(cmd, label, ok_if=r"No available upgrade found")
+        except SetupError as e:
+            if getattr(e, "returncode", None) != WINGET_HASH_MISMATCH:
+                raise
+            # The publisher replaced the installer before winget's catalog
+            # caught up (Microsoft's JDK did); a refreshed catalog may have it
+            ctx.system(["winget", "source", "update"], "refreshing winget's catalog")
+            try:
+                ctx.system(cmd, label + " (retry)", ok_if=r"No available upgrade found")
+            except SetupError:
+                raise SetupError("the installer doesn't match winget's catalog (the publisher "
+                                 "changed it); try again in a few hours") from None
         refresh_path_from_registry()
         check_on_path(ctx, prog, spec)
     elif manager == "choco":

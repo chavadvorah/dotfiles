@@ -49,7 +49,9 @@
 #
 # command = executable that shows the program is installed (`command --version`
 # gives its version unless version_args says otherwise; version_pattern = regex
-# whose first group is the version, when it isn't the first number). Release and build
+# whose first group is the version, when it isn't the first number;
+# version_from = "install": the program has no version flag, so the version is
+# the release tag recorded in its install folder, not its output). Release and build
 # installs go to %LOCALAPPDATA%\Programs\dotfiles\<id> (Windows, added to your
 # PATH) or ~/.local/opt/dotfiles/<id> (Linux, linked into ~/.local/bin).
 # `bin` (optional) is the folder inside the install holding the executables;
@@ -900,6 +902,7 @@ name = "LemMinX (XML)"
 group = "Language servers"
 optional = true
 command = "lemminx"
+version_from = "install"   # no version flag: any argument starts the server
 repo = "redhat-developer/vscode-xml"
 [program.windows]
 release = { asset = 'lemminx-win32\.zip$', file = '^lemminx.*\.exe$' }

@@ -108,12 +108,17 @@ def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
         path = shutil.which(prog["command"])
         if path:
             info["path"] = path
-            out = inst.run_quiet([path, *prog.get("version_args", ["--version"])])
-            if "error while loading shared libraries" in out:
-                # (yay after a pacman upgrade: built against the old libalpm)
-                info["broken"] = out.strip().splitlines()[-1][:80]
+            if prog.get("version_from") == "install":
+                # (no version flag: running it starts a server that never exits)
+                info["version"] = inst.recorded_version(path)
+                info["unrecorded"] = info["version"] is None
             else:
-                info["version"] = inst.program_version(prog, out)
+                out = inst.run_quiet([path, *prog.get("version_args", ["--version"])])
+                if "error while loading shared libraries" in out:
+                    # (yay after a pacman upgrade: built against the old libalpm)
+                    info["broken"] = out.strip().splitlines()[-1][:80]
+                else:
+                    info["version"] = inst.program_version(prog, out)
     try:
         release = spec.get("release") or {}
         if release.get("source"):
@@ -219,6 +224,10 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     elif inst.older(v, latest):
         item.status = f"{version_text(v)} → {version_text(latest)}{where}"
         item.tone = "update"
+    elif info.get("unrecorded") and latest and where == "  (dotfiles)":
+        # Installed before setup recorded release tags: reinstalling records it
+        item.status = f"version not recorded → {version_text(latest)}{where}"
+        item.tone = "update"
     elif not v:  # present, but there's no version to compare (sourced files)
         item.status = f"installed{where}"
         item.tone, item.locked = "ok", True
@@ -262,6 +271,22 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
         item.tone, item.checked, item.locked = "update", True, False
         item.methods, item.method_keys, item.method, item.needs = ["fix PATH"], ["takeover"], 0, {}
         item.note = "Puts the dotfiles copy first on PATH; the other copy is removed if a package manager installed it"
+    shadow = inst.shadowing(ctx, spec, prog["command"]) if info["path"] and not ours else None
+    if shadow:
+        # Its package's copy is there, but another program's folder comes first
+        first, own = shadow
+        owner = inst.folder_owner(ctx, first)
+        also = [c for c in inst.shadowed_commands(first) if c != prog["command"]]
+        own_v = version_text(inst.installed_version(prog, str(own)))
+        item.status = (f"{version_text(v)} from {owner + ' runs' if owner else first} first, "
+                       f"not {inst.pkg_manager(spec) or 'its'} {own_v}  ({first})")
+        item.tone, item.checked, item.locked = "update", True, False
+        item.methods, item.method_keys, item.method, item.needs = ["fix PATH"], ["demote"], 0, {}
+        item.note = (f"Moves {first} to the end of PATH"
+                     + (f"; also changes {', '.join(also[:10])}{' …' if len(also) > 10 else ''}"
+                        if also else ""))
+        item.verify = lambda c: (f"{first} still comes first on PATH"
+                                 if inst.shadowing(c, spec, prog["command"]) else None)
 
     def run(it: Item, c: Context) -> None:
         method = it.method_keys[it.method]
@@ -281,6 +306,8 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
             inst.update_with_nvm(c, prog, spec)
         elif method == "takeover":
             inst.take_over(c, prog, spec, ours[0])
+        elif method == "demote":
+            inst.demote_folder(c, shadow[0])
         elif method == "upgrade":  # its package manager updates it where it is
             inst.install_pkg(c, prog, spec, upgrade=True)
         else:
@@ -551,15 +578,30 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
         f"Set-ItemProperty -Path 'HKLM:\\{dev}' -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord")
     items.append(it)
 
+    # Windows 10's built-in wsl.exe is only an installer stub: it knows just
+    # Microsoft's old distro list, which has no Arch. The Store WSL (in
+    # Program Files) reads the current list.
+    store_wsl = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "WSL" / "wsl.exe"
     distros = ""
-    if shutil.which("wsl"):
-        raw = subprocess.run(["wsl", "-l", "-q"], capture_output=True).stdout
+    if store_wsl.exists():
+        raw = subprocess.run([str(store_wsl), "-l", "-q"], capture_output=True).stdout
         distros = raw.decode("utf-16-le", errors="ignore").replace("\0", "")
     on = "archlinux" in distros.lower()
     it = Item(key="wsl", group=group, label="WSL + Arch Linux",
-              note="Admin; may need a reboot")
-    it.status, it.tone, it.locked, it.checked = ("installed", "ok", True, False) if on else ("not installed", "missing", False, False)
-    it.run = lambda i, c: c.queue_admin("Install WSL with Arch Linux", "wsl --install -d archlinux --no-launch")
+              note="Admin; a new WSL needs a reboot before Arch can be added")
+    it.status = "installed" if on else ("WSL installed, Arch Linux not" if store_wsl.exists()
+                                        else "not installed")
+    it.tone, it.locked, it.checked = ("ok", True, False) if on else ("missing", False, False)
+
+    def install_wsl(i: Item, c: Context) -> None:
+        if not store_wsl.exists():
+            c.queue_admin("Install WSL", "wsl --install --no-distribution")
+        exe = str(store_wsl).replace("'", "''")
+        c.queue_admin("Install Arch Linux in WSL",
+                      f"& '{exe}' --install -d archlinux --no-launch; "
+                      "if ($LASTEXITCODE) { Write-Host '  If WSL was just installed: reboot, "
+                      "then run dotfiles setup again' }")
+    it.run = install_wsl
     items.append(it)
     return items
 
@@ -575,6 +617,7 @@ def catalog_programs(ctx: Context, catalog: dict) -> list[tuple[dict, dict]]:
             continue
         if program_methods(spec):
             out.append((p, spec))
+    ctx.programs = out  # (the PATH checks name the program a folder belongs to)
     return out
 
 def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: Callable,
@@ -740,6 +783,9 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
             print("\n  cancelled")
             results.append((i, "cancelled"))
             cancelled = True
+    if not cancelled:
+        # (a new install's folder may hide programs installed earlier: Free Pascal's make)
+        inst.demote_new_shadows(ctx, ";".join(os.path.expandvars(p) for p in path_before if p))
     admin_ok = not cancelled and inst.run_admin_batch(ctx)
     if admin_ok or ctx.admin_failed:
         inst.prune_user_path(ctx)

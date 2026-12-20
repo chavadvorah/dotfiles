@@ -133,6 +133,19 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   folder goes ahead of the other on the user PATH, and a package-manager copy
   is removed (by its MSI where winget can't, as with PowerShell's). Failed
   admin steps are listed by name.
+- Some installers put a whole toolbox on the system PATH, which comes before
+  the user PATH (Free Pascal's folder has make 3.82, gcc, ld, ...). When such
+  a folder hides a program's own winget or Chocolatey copy, the item offers
+  **fix PATH**: the folder moves to the end of the user PATH and off the
+  system PATH (admin), so its own programs still run. A folder a run adds that
+  hides programs installed earlier is moved the same way at the end of the
+  run. Windows' own folders are never moved.
+- winget installs that fail with "Installer hash does not match" (the
+  publisher replaced the file before winget's catalog caught up) are retried
+  once after refreshing the catalog.
+- WSL: Windows 10's built-in `wsl.exe` only installs WSL and doesn't know Arch
+  Linux; setup installs the Store WSL first, then Arch. A new WSL needs a
+  reboot before Arch can be added: reboot and run setup again.
 - Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.
