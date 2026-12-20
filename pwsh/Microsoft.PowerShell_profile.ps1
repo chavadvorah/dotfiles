@@ -3,6 +3,10 @@ Set-PSReadLineKeyHandler -Key Ctrl+Spacebar -Function AcceptSuggestion
 
 Clear-Host
 
+# Start in home instead of System32 (where elevated and some app-launched
+# shells open); folders chosen on purpose (VS Code, "open here") are kept
+if ($PWD.ProviderPath -eq [Environment]::SystemDirectory) { Set-Location $HOME }
+
 # Update-Path: reloads PATH from the system and user settings, so programs
 # installed since this terminal opened are found. Folders this session added
 # itself (a venv ...) stay in front. -Quiet: print only what was added.
