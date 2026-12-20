@@ -180,9 +180,14 @@ It lists only installed programs with a newer version, all checked, plus:
   upgrade` on Debian. Programs from pacman or apt are updated by this one
   item, since Arch only supports whole-system upgrades.
 - **Packages and plugins:** npm global packages, uv tools, .NET tools,
-  `go install`ed programs, `rustup update`, ghcup, opam, Coursier, LuaRocks;
+  `go install`ed programs, `rustup update`, ghcup, Coursier, LuaRocks;
   Neovim plugins (`:Lazy update`, which rewrites lazy-lock.json: `save` it
-  afterwards); Claude Code and its plugins.
+  afterwards); Claude plugins from marketplaces that don't update themselves
+  (Claude Code and Anthropic's marketplaces do). Each is listed only when its
+  check (the tool's own outdated listing, the package registry, or the
+  plugin's git branch or marketplace) finds something newer, or shows
+  "couldn't check" (offline, say). opam can't be checked without a slow
+  `opam update`: it's listed unchecked.
 
 How a program is updated depends on where it came from:
 - **dotfiles' own copy:** reinstalled the same way (build or release).

@@ -10,15 +10,17 @@ Where an outdated program came from decides how it's updated:
 - nvm (Node on Windows): newest LTS through nvm;
 - pacman / apt (Linux): one "System packages" item upgrades them all, since
   Arch only supports whole-system upgrades.
+
+Package tools (npm, uv, Neovim plugins, ...) are listed when their check
+(outdated.py) finds something newer, or can't tell.
 """
 
-import concurrent.futures
-import json
 import shutil
 import subprocess
-from pathlib import Path
+from typing import Callable
 
 from . import installers as inst
+from . import outdated
 from .installers import WINDOWS, Context, version_text
 from .items import (Item, catalog_programs, check_result, detect_program, interactive,
                     method_needs, program_item, run_items, update_deps)
@@ -111,90 +113,113 @@ def _lines(cmd: list[str]) -> list[str]:
     return [l for l in inst.run_quiet(cmd, 60).splitlines() if l.strip()]
 
 
+def _tool_item(key: str, label: str, found: list | None, error: str | None, note: str) -> Item:
+    """A package tool's item: checked when its check found something newer."""
+    it = Item(key=key, group=PACKAGES, label=label, installed=True, note=note)
+    if found:
+        names = [f.split()[0] for f in found]
+        it.status = f"{len(found)} outdated: {', '.join(names[:4])}{' …' if len(names) > 4 else ''}"
+        it.note = " · ".join(found) + " · " + note
+        it.tone, it.checked = "update", True
+    elif error:
+        it.status, it.tone = f"couldn't check: {error}", "error"
+    else:  # (no way to check without changing something)
+        it.status, it.tone = "not checked; tick to update", "ok"
+    return it
+
+
 def package_items(ctx: Context, catalog: dict) -> list[Item]:
-    """One item per tool that installs packages (language servers, ...):
-    each runs that tool's own upgrade."""
+    """One item per tool that installs packages (language servers, Neovim and
+    Claude plugins, ...), listed when its check finds something newer or
+    can't tell: each runs that tool's own upgrade."""
     programs = catalog_programs(ctx, catalog)
 
-    def via(tool: str) -> list[str]:
-        return [spec["via"][tool] for p, spec in programs
+    def via(tool: str) -> list[tuple[dict, str]]:
+        return [(p, spec["via"][tool]) for p, spec in programs
                 if tool in spec.get("via", {}) and shutil.which(p["command"])]
-    found: list[tuple[str, str, list[list[str]]]] = []
+    # key: (label, commands, check; None: can't be checked)
+    tools: dict[str, tuple[str, list[list[str]], Callable | None]] = {}
     if shutil.which("npm"):
         prefix = [] if WINDOWS else ["--prefix", str(ctx.home / ".local")]
-        found.append(("npm", "npm global packages", [["npm", "update", "-g", *prefix]]))
+        tools["npm"] = ("npm global packages", [["npm", "update", "-g", *prefix]],
+                        lambda: outdated.npm(prefix))
     if shutil.which("uv") and _lines(["uv", "tool", "list"]):
-        found.append(("uv", "uv tools", [["uv", "tool", "upgrade", "--all"]]))
+        tools["uv"] = ("uv tools", [["uv", "tool", "upgrade", "--all"]], outdated.uv)
     if shutil.which("dotnet"):
-        tools = [l.split()[0] for l in _lines(["dotnet", "tool", "list", "--global"])[2:]]
-        if tools:
-            found.append(("dotnet", ".NET global tools",
-                          [["dotnet", "tool", "update", "--global", t] for t in tools]))
+        names = [l.split()[0] for l in _lines(["dotnet", "tool", "list", "--global"])[2:]]
+        if names:
+            tools["dotnet"] = (".NET global tools",
+                               [["dotnet", "tool", "update", "--global", t] for t in names], outdated.dotnet)
     if shutil.which("go") and via("go"):
-        found.append(("go", "Go programs", [["go", "install", p] for p in via("go")]))
+        tools["go"] = ("Go programs", [["go", "install", pkg] for _, pkg in via("go")],
+                       lambda: outdated.go([p["command"] for p, _ in via("go")]))
     if shutil.which("rustup"):
-        found.append(("rustup", "Rust toolchain", [["rustup", "update"]]))
+        tools["rustup"] = ("Rust toolchain", [["rustup", "update"]], outdated.rustup)
     if shutil.which("ghcup"):
-        cmds = [["ghcup", "upgrade"]] + [["ghcup", "install", t, "recommended", "--set"]
-                                         for t in ("ghc", "cabal", "hls")
-                                         if t != "hls" or shutil.which("haskell-language-server-wrapper")]
-        found.append(("ghcup", "Haskell (ghcup)", cmds))
+        names = [t for t in ("ghc", "cabal", "hls") if t != "hls" or shutil.which("haskell-language-server-wrapper")]
+        tools["ghcup"] = ("Haskell (ghcup)", [["ghcup", "upgrade"]] + [
+            ["ghcup", "install", t, "recommended", "--set"] for t in names],
+            lambda: outdated.ghcup(names))
     if shutil.which("opam") and "default" in inst.run_quiet(["opam", "switch", "list", "--short"]).split():
-        found.append(("opam", "OCaml packages", [["opam", "update"], ["opam", "upgrade", "--yes"]]))
+        # (knowing what's outdated needs `opam update` first, which takes minutes)
+        tools["opam"] = ("OCaml packages", [["opam", "update"], ["opam", "upgrade", "--yes"]], None)
     if shutil.which("cs") and via("cs"):
-        found.append(("cs", "Coursier apps", [["cs", "update"]]))
+        tools["cs"] = ("Coursier apps", [["cs", "update"]], lambda: outdated.coursier(inst.via_bin("cs")))
     if shutil.which("luarocks") and via("luarocks"):
-        found.append(("luarocks", "LuaRocks packages",
-                      [["luarocks", "install", "--local", p] for p in via("luarocks")]))
+        rocks = [pkg for _, pkg in via("luarocks")]
+        tools["luarocks"] = ("LuaRocks packages", [["luarocks", "install", "--local", p] for p in rocks],
+                             lambda: outdated.luarocks(rocks))
+    checks_to_run = {k: c for k, (_, _, c) in tools.items() if c}
+    checks_to_run["nvim"] = outdated.nvim_plugins if shutil.which("nvim") else None
+    checks_to_run["claude"] = (lambda: outdated.claude_plugins(ctx.home)) if shutil.which("claude") else None
+    results = outdated.run_all({k: c for k, c in checks_to_run.items() if c})
 
     items = []
-    for key, label, cmds in found:
-        it = Item(key=f"pkgs-{key}", group=PACKAGES, label=label, tone="update", checked=True,
-                  status="all installed", note=" · ".join(" ".join(c) for c in cmds))
+    for key, (label, cmds, check) in tools.items():
+        found, error = results.get(key, (None, None))
+        if check and found == []:
+            continue
+        it = _tool_item(f"pkgs-{key}", label, found, error, " · ".join(" ".join(c) for c in cmds))
 
         def run(i, c, cmds=cmds, key=key):
             for cmd in cmds:
                 c.system(cmd, f"updating with {key}")
             inst.expose_dir(c, inst.via_bin(key))
         it.run = run
-        items.append(it)
+        items.append(it.finalize())
+    if "nvim" in results and results["nvim"][0] != []:
+        items.append(nvim_update_item(*results["nvim"]))
+    if "claude" in results and results["claude"][0] != []:
+        items.append(claude_update_item(*results["claude"]))
     return items
 
 
-def nvim_update_item() -> Item | None:
-    if not shutil.which("nvim"):
-        return None
-    it = Item(key="nvim-update", group=PACKAGES, label="Neovim plugins", tone="update", checked=True,
-              status="newest versions (:Lazy update)",
-              note="Rewrites lazy-lock.json; `dotfiles save` keeps it")
+def nvim_update_item(found: list | None, error: str | None) -> Item:
+    it = _tool_item("nvim-update", "Neovim plugins", found, error,
+                    "Lazy update; rewrites lazy-lock.json, which `dotfiles save` keeps")
 
     def run(i, c):
         interactive(c, ["nvim", "--headless", "+Lazy! update", "+qa"], "plugins")
         print("  lazy-lock.json changed: `dotfiles save` keeps it")
     it.run = run
-    return it
+    return it.finalize()
 
 
-def claude_update_item(ctx: Context) -> Item | None:
-    if not shutil.which("claude"):
-        return None
-    try:
-        settings = json.loads((ctx.home / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        settings = {}
-    plugins = [p for p, on in settings.get("enabledPlugins", {}).items() if on]
-    it = Item(key="claude-update", group=PACKAGES, label="Claude Code + plugins", tone="update",
-              checked=True, status=f"Claude Code and {len(plugins)} plugins",
-              note="claude update, marketplaces, plugins: " + (", ".join(plugins) or "none"))
+def claude_update_item(found: list | None, error: str | None) -> Item:
+    """Plugins from marketplaces that don't update themselves (Claude Code
+    and Anthropic's marketplaces do)."""
+    plugins = [p for p, _ in found or []]
+    it = _tool_item("claude-update", "Claude plugins", [line for _, line in found or []] or None, error,
+                    "marketplace update, then plugin update")
 
     def run(i, c):
-        interactive(c, ["claude", "update"], "Claude Code")
-        interactive(c, ["claude", "plugin", "marketplace", "update"], "the plugin marketplaces")
+        for market in dict.fromkeys(p.partition("@")[2] for p in plugins):
+            interactive(c, ["claude", "plugin", "marketplace", "update", market], "the plugin marketplace")
         for p in plugins:
             interactive(c, ["claude", "plugin", "update", p], "plugins")
         print("  restart Claude Code to load the new plugins")
     it.run = run
-    return it
+    return it.finalize()
 
 
 def _check(ctx: Context, prog: dict, spec: dict, behind_system: list):
@@ -230,9 +255,11 @@ def update_items(ctx: Context, catalog: dict) -> list[Item]:
                         result=lambda d, l=label, w=word: (f"{l}: {len(d)} {w}", "ok"))
         found = list(pool.map(lambda ps: live.task(
             ps[0]["name"], _check, ctx, *ps, behind_system, result=_check_result(ps[0])), programs))
-        packages = pool.submit(live.task, "package tools", package_items, ctx, catalog,
-                               result=lambda its: ("Package tools: " + (", ".join(i.label for i in its)
-                                                                        or "none"), "ok"))
+        packages = pool.submit(live.task, "package tools and plugins", package_items, ctx, catalog,
+                               result=lambda its: (
+                                   "Packages and plugins: " + (", ".join(
+                                       f"{i.label} ({i.status.split(':')[0]})" for i in its) or "up to date"),
+                                   "update" if any(i.tone == "update" for i in its) else "ok"))
         package_list = packages.result()
     infos = [info for info, _ in found]
     chosen = [(it, spec) for ((_, spec), (_, it)) in zip(programs, found) if it]
@@ -249,7 +276,6 @@ def update_items(ctx: Context, catalog: dict) -> list[Item]:
     items = [x for x in [system_item(behind_system)] if x]
     items += sorted([it.finalize() for it, _ in chosen] + deps, key=lambda i: order[i.key])
     items += package_list
-    items += [x for x in (nvim_update_item(), claude_update_item(ctx)) if x]
     return items
 
 
@@ -259,6 +285,9 @@ def run_update(ctx: Context, catalog: dict, assume_yes: bool, list_only: bool) -
     items = update_items(ctx, catalog)
     update_deps(items)
     if not any(i.tone == "update" for i in items):
-        print("Everything is up to date.")
+        unknown = [i for i in items if i.tone == "error"]
+        print("Everything is up to date." if not unknown else "Everything else is up to date.")
+        for i in unknown:
+            print(f"  {i.label}: {i.status}")
         return 0
     return run_items(ctx, items, "dotfiles update", assume_yes, list_only)
