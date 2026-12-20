@@ -283,12 +283,21 @@ none (as in WSL), it installs one into a separate cache folder
 - Arch leftovers replaced by the shared configs: `.vimrc` and
   `~/.config/nvim/coc-settings.json` (Vim + coc, now Neovim + `init.lua`).
 
-## Claude Code hook
+## Claude Code hooks
 
-`claude/hooks/inline_command_guard.py` blocks heredocs and long or
-quote-heavy inline shell commands (see `CLAUDE.md`); `settings.json` runs it
-for every Bash/PowerShell call on both OSes. Its tests:
-`python ~/.claude/hooks/test_inline_command_guard.py` (ends `FAILURES: 0`).
+`settings.json` runs these on both OSes:
+
+- `claude/hooks/shell_guard.py`, on every Bash/PowerShell call: blocks
+  foreground timeouts over 2 minutes, long or multi-line inline code
+  (`-c`, `-e`, `-Command`) and unquoted heredocs (see `CLAUDE.md`); after a
+  quoting error it adds a reminder. Tests:
+  `python ~/.claude/hooks/test_shell_guard.py` (ends `FAILURES: 0`).
+- `claude/hooks/notify.py`, when Claude finishes or asks a question: a
+  silent toast on Windows (`toast.ps1`, skipped while the session's terminal
+  is in front), `notify-send` on Linux if installed.
+
+Old `inline_command_guard.py` files in `~/.claude/hooks` are no longer used
+and can be deleted.
 
 ## Linux notes
 
