@@ -1168,7 +1168,8 @@ def queue_package_removal(ctx: Context, spec: dict, name: str, ident: str, last:
 def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
     """After a new copy is in place: removes every older copy on PATH that a
     package manager or a plain file put there, so it can't come first.
-    System packages (pacman, apt) and copies of unknown origin are only noted."""
+    System packages (pacman, apt) are only noted; a copy of unknown origin
+    on the system PATH has its folder moved to the end of PATH."""
     name, last = prog["name"], prog["id"] == "pwsh"  # (pwsh: may be running this)
     for path in other_copies(ctx, prog["command"]):
         o = detect_origin(ctx, spec, str(path))
@@ -1191,6 +1192,12 @@ def remove_old_copies(ctx: Context, prog: dict, spec: dict) -> None:
                     print(f"  deleted the older {f}")
         elif o.kind in ("other",):
             print(f"  another {prog['command']} remains in {o.ident}")
+            # On the system PATH it still runs first (the user PATH comes
+            # after): its folder moves to the end instead
+            folder = path.parent
+            if (WINDOWS and not o.ident.startswith("Git's folder") and not _is_system_folder(folder)
+                    and any(_same_folder(p, str(folder)) for p in machine_path_entries())):
+                demote_folder(ctx, folder)
 
 
 def prune_user_path(ctx: Context) -> None:

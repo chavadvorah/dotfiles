@@ -84,6 +84,8 @@ command = "cmake"
 repo = "Kitware/CMake"
 [program.windows]
 release = { asset = 'cmake-.*-windows-x86_64\.zip$' }
+replaces = { winget = "Kitware.CMake", choco = "cmake" }   # MSI on the system PATH
+arp = '^CMake$'                                            # removed through its MSI
 [program.linux]
 release = { asset = 'cmake-.*-linux-x86_64\.tar\.gz$' }
 pkg = { pacman = "cmake", apt = "cmake" }

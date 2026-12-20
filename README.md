@@ -131,8 +131,9 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   the summary says which copy comes first otherwise. If the dotfiles copy is
   current but another runs first, the item offers **fix PATH**: the dotfiles
   folder goes ahead of the other on the user PATH, and a package-manager copy
-  is removed (by its MSI where winget can't, as with PowerShell's). Failed
-  admin steps are listed by name.
+  is removed (by its MSI where winget can't, as with PowerShell's and
+  CMake's). A copy of unknown origin on the system PATH has its folder moved
+  to the end of PATH instead. Failed admin steps are listed by name.
 - Some installers put a whole toolbox on the system PATH, which comes before
   the user PATH (Free Pascal's folder has make 3.82, gcc, ld, ...). When such
   a folder hides a program's own winget or Chocolatey copy, the item offers

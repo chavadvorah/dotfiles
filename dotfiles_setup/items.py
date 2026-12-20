@@ -270,7 +270,8 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
                        f"  ({Path(info['path']).parent})")
         item.tone, item.checked, item.locked = "update", True, False
         item.methods, item.method_keys, item.method, item.needs = ["fix PATH"], ["takeover"], 0, {}
-        item.note = "Puts the dotfiles copy first on PATH; the other copy is removed if a package manager installed it"
+        item.note = ("Puts the dotfiles copy first on PATH; the other copy is removed if a package "
+                     "manager installed it, else its folder moves to the end of PATH")
     shadow = inst.shadowing(ctx, spec, prog["command"]) if info["path"] and not ours else None
     if shadow:
         # Its package's copy is there, but another program's folder comes first
