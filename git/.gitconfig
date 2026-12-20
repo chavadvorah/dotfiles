@@ -4,3 +4,12 @@
 	autocrlf = input
 	eol = lf
 	editor = nvim
+
+# GitHub over https signs in through gh (`gh auth login`). The empty helper
+# drops other helpers for these URLs (Git for Windows' helper-selector popup).
+[credential "https://github.com"]
+	helper =
+	helper = !gh auth git-credential
+[credential "https://gist.github.com"]
+	helper =
+	helper = !gh auth git-credential
