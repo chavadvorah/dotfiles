@@ -118,6 +118,60 @@ RESET, BOLD, DIM, REV = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[7m"
 GREEN, YELLOW, CYAN, RED = "\x1b[32m", "\x1b[33m", "\x1b[36m", "\x1b[31m"
 
 
+# ─── Tab title ──────────────────────────────────────────────────────────────
+# Programs this runs can rename the terminal tab, even with their output
+# captured (Node apps like claude set it to their name), and leave it so:
+# the title is set again after each one, and the old one restored at exit.
+
+_title = ""
+_old_title: str | None = None
+
+
+def _apply_title(text: str) -> None:
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW(text)
+    elif sys.stdout.isatty():
+        sys.stdout.write(f"\x1b]0;{text}\x07")
+        sys.stdout.flush()
+
+
+def set_title(text: str) -> None:
+    """Names the tab for this run; the old name comes back at exit."""
+    global _title, _old_title
+    if _old_title is None:
+        if os.name == "nt":
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            _old_title = buf.value if ctypes.windll.kernel32.GetConsoleTitleW(buf, 1024) else ""
+        else:
+            _old_title = ""
+            if sys.stdout.isatty():  # (xterm's title stack: pushed now, popped at exit)
+                sys.stdout.write("\x1b[22;0t")
+        import atexit
+        atexit.register(restore_title)
+    _title = text
+    _apply_title(text)
+
+
+def keep_title() -> None:
+    """After a program ran: this run's title again, whatever it set."""
+    if _title:
+        _apply_title(_title)
+
+
+def restore_title() -> None:
+    global _title
+    if not _title:
+        return
+    _title = ""
+    if os.name == "nt":
+        _apply_title(_old_title or "")
+    elif sys.stdout.isatty():
+        sys.stdout.write("\x1b[23;0t")
+        sys.stdout.flush()
+
+
 _ANSI = re.compile(r"(\x1b\[[0-9;?]*[A-Za-z])")
 
 

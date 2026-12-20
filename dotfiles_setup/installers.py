@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .tui import DIM, GREEN, RED, RESET, enable_vt, fit
+from .tui import DIM, GREEN, RED, RESET, enable_vt, fit, keep_title
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
@@ -177,6 +177,7 @@ def stream(ctx, cmd, label: str, ok_if: str | None = None, **kwargs) -> None:
                     last = line.strip()
             show(_ANSI.sub("", partial).strip() or last)
         rc = proc.wait()
+        keep_title()
     except BaseException:  # Ctrl+C reaches the tool too; let it stop
         try:
             proc.wait(timeout=10)
@@ -283,6 +284,7 @@ class Context:
             return
         print(f"  {description}: {' '.join(cmd)}", flush=True)
         result = subprocess.run(resolve(cmd), **kwargs)
+        keep_title()
         if result.returncode != 0:
             raise SetupError(f"{cmd[0]} exited with code {result.returncode}")
 
@@ -338,6 +340,8 @@ def run_quiet(cmd: list[str], timeout: int = 20) -> str:
         return (out.stdout or "") + (out.stderr or "")
     except Exception:
         return ""
+    finally:
+        keep_title()
 
 
 def installed_version(prog: dict, path: str) -> tuple | None:

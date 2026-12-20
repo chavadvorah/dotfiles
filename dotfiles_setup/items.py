@@ -327,7 +327,9 @@ def interactive(ctx: Context, cmd: list[str], what: str) -> None:
         return
     if not shutil.which(cmd[0]):
         raise SetupError(f"{cmd[0]} isn't installed ({what} needs it)")
-    if subprocess.run(cmd).returncode != 0:
+    code = subprocess.run(cmd).returncode
+    inst.keep_title()
+    if code != 0:
         raise SetupError(f"{' '.join(cmd)} didn't finish")
 
 
@@ -653,6 +655,7 @@ def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: 
         futures = {k: pool.submit(live.task, labels[k], *m, result=item_result)
                    for k, m in chosen.items()}
         extra = {k: f.result() for k, f in futures.items()}
+    inst.keep_title()
 
     prog_items = [program_item(ctx, p, s, info) for (p, s), info in zip(programs, infos)]
     items = [i for i in prog_items if i.group != ACCOUNTS]
@@ -784,6 +787,7 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
             print("\n  cancelled")
             results.append((i, "cancelled"))
             cancelled = True
+        inst.keep_title()  # (a step may have run a program that renamed the tab)
     if not cancelled:
         # (a new install's folder may hide programs installed earlier: Free Pascal's make)
         inst.demote_new_shadows(ctx, ";".join(os.path.expandvars(p) for p in path_before if p))

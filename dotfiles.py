@@ -26,6 +26,7 @@ with no command.
 import argparse
 import datetime
 import difflib
+import hashlib
 import os
 import platform
 import re
@@ -434,62 +435,107 @@ def self_update(root: Path, list_only: bool) -> int | None:
         else:
             _say("repo: git pull failed", "error")
 
-    # The binary: built from the source it's next to?
-    binary = root / "bin" / (binary_name() + EXE)
-    stamp = root / "bin" / (binary_name() + ".commit")
-    built = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
-    if not binary.exists():
-        stale = "missing"
-    elif not built:
-        stale = "built from unknown source"
-    else:
-        diff = git(root, "diff", "--quiet", built, "HEAD", "--", "dotfiles.py",
-                   "dotfiles_setup", "programs.toml", check=False)
-        stale = "" if diff.returncode == 0 else "older than the source"
+    # The binary: built from the source it's next to? (this one, when it's
+    # the binary running; else bin/'s, which `dotfiles` runs)
+    stale = running_stale(root) if FROZEN else bin_stale(root)
     rebuilt = False
     if not stale:
         _say("binary: matches the source", "ok")
     elif list_only:
         _say(f"binary: {stale}", "update")
     else:
-        python = find_python()
-        if not python:
-            _say("binary: needs Python 3.11+ to rebuild; installing it", "update")
-            from dotfiles_setup import Context, run_setup
-            from dotfiles_setup.installers import refresh_path_from_registry
-            run_setup(Context(placeholders(), os_key()), load_catalog(root / "programs.toml"),
-                      git_identity_file(), setup_git_identity, assume_yes=True,
-                      list_only=False, only={"python"})
-            refresh_path_from_registry()
-            python = find_python()
-        if not python:
-            _say("binary: not rebuilt (no Python 3.11+)", "error")
-        else:
-            _say(f"Rebuilding the binary ({stale}) …", end_line=False)
-            r = subprocess.run([python, str(root / "dotfiles.py"), "build"],
-                               capture_output=True, text=True)
-            if r.returncode != 0:
-                _say("binary: build failed", "error")
-                print("\n".join((r.stdout + r.stderr).strip().splitlines()[-8:]))
-            else:
-                rebuilt = True
-                _say("binary: rebuilt", "ok")
-                # A frozen binary reads its own code from its file, which is now
-                # the new build: it must not load anything more. The new binary
-                # puts itself on PATH when it reruns (cmd_update).
-                if not FROZEN:
-                    install_command(root)
+        rebuilt = rebuild_binary(root, stale)
+        if rebuilt and not FROZEN:
+            install_command(root)
     print()
     if list_only:
         return None
-    # Carry on with the new code (os.environ / subprocess: already loaded)
-    env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
     if FROZEN and rebuilt:
-        return subprocess.run([str(binary), *sys.argv[1:]], env=env).returncode
+        return rerun_from_new_binary(root)
     if not FROZEN and pulled:
+        env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
         return subprocess.run([sys.executable, str(root / "dotfiles.py"), *sys.argv[1:]],
                               env=env).returncode
     return None
+
+
+# ─── Is the binary built from the source next to it? ────────────────────────
+
+def source_hash(root: Path) -> str:
+    """Hash of the code a binary is built from, uncommitted edits included."""
+    h = hashlib.sha256()
+    files = [root / "dotfiles.py", root / "programs.toml",
+             *sorted((root / "dotfiles_setup").rglob("*.py"))]
+    for f in files:
+        if f.name == "_build_info.py" or "__pycache__" in f.parts or not f.is_file():
+            continue
+        # (line endings: a checkout's autocrlf shouldn't count as a change)
+        h.update(f.relative_to(root).as_posix().encode() + b"\0"
+                 + f.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:16]
+
+
+def built_source() -> str:
+    """The source hash this binary was built from (empty if unknown)."""
+    try:
+        from dotfiles_setup._build_info import SOURCE_HASH
+        return SOURCE_HASH
+    except ImportError:
+        return ""
+
+
+def running_stale(root: Path) -> str:
+    """Why the running binary doesn't match the source; "" if it does."""
+    built = built_source()
+    if not built:
+        return "built before source hashes were recorded"
+    return "" if built == source_hash(root) else "older than the source"
+
+
+def bin_stale(root: Path) -> str:
+    """Why bin/'s binary doesn't match the source; "" if it does."""
+    binary = root / "bin" / (binary_name() + EXE)
+    stamp = binary.with_name(binary_name() + ".source")
+    if not binary.exists():
+        return "missing"
+    if not stamp.exists():
+        return "built before source hashes were recorded"
+    return "" if stamp.read_text(encoding="utf-8").strip() == source_hash(root) else "older than the source"
+
+
+def rebuild_binary(root: Path, why: str) -> bool:
+    """Builds bin/'s binary (installing Python first if there's none).
+    Afterwards a frozen binary must load no more code: its own file may now
+    be the new build."""
+    python = find_python()
+    if not python:
+        _say("binary: needs Python 3.11+ to rebuild; installing it", "update")
+        from dotfiles_setup import Context, run_setup
+        from dotfiles_setup.installers import refresh_path_from_registry
+        run_setup(Context(placeholders(), os_key()), load_catalog(root / "programs.toml"),
+                  git_identity_file(), setup_git_identity, assume_yes=True,
+                  list_only=False, only={"python"})
+        refresh_path_from_registry()
+        python = find_python()
+    if not python:
+        _say("binary: not rebuilt (no Python 3.11+)", "error")
+        return False
+    _say(f"Rebuilding the binary ({why}) …", end_line=False)
+    r = subprocess.run([python, str(root / "dotfiles.py"), "build"], capture_output=True, text=True)
+    if r.returncode != 0:
+        _say("binary: build failed", "error")
+        print("\n".join((r.stdout + r.stderr).strip().splitlines()[-8:]))
+        return False
+    _say("binary: rebuilt", "ok")
+    return True
+
+
+def rerun_from_new_binary(root: Path) -> int:
+    """Runs this same command with bin/'s new binary and returns its exit
+    code. It puts itself on PATH as `dotfiles` first (main)."""
+    env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
+    return subprocess.run([str(root / "bin" / (binary_name() + EXE)), *sys.argv[1:]],
+                          env=env).returncode
 
 
 def cmd_status(root: Path, args) -> int:
@@ -653,6 +699,9 @@ def cmd_bootstrap(root: Path | None, args) -> int:
         if built_commit():
             (dest / "bin" / (binary_name() + ".commit")).write_text(built_commit() + "\n",
                                                                      encoding="utf-8")
+        if built_source():
+            (dest / "bin" / (binary_name() + ".source")).write_text(built_source() + "\n",
+                                                                     encoding="utf-8")
 
     # 3 + 4. configs, then the checklist
     print()
@@ -679,8 +728,6 @@ def cmd_update(root: Path, args) -> int:
         code = self_update(root, args.list)
         if code is not None:
             return code
-    elif FROZEN:
-        install_command(root)  # (the rebuilt binary, rerun by self_update)
     catalog = load_catalog(root / "programs.toml")
     return run_update(Context(placeholders(), os_key()), catalog, assume_yes=args.yes, list_only=args.list)
 
@@ -744,9 +791,10 @@ def cmd_build(root: Path, args) -> int:
         print("Note: no `origin` remote, so the binary won't know what to clone "
               "(bootstrap will ask for the URL).")
     commit = git(root, "rev-parse", "HEAD", check=False, capture=True).stdout.strip()
+    source = source_hash(root)  # (the binary compares it with its source on start)
     info = root / "dotfiles_setup" / "_build_info.py"
     text = (f'"""Written by `dotfiles.py build`; not tracked."""\n'
-            f"REPO_URL = {url!r}\nBUILD_COMMIT = {commit!r}\n")
+            f"REPO_URL = {url!r}\nBUILD_COMMIT = {commit!r}\nSOURCE_HASH = {source!r}\n")
     if not info.is_file() or info.read_text(encoding="utf-8") != text:
         info.write_text(text, encoding="utf-8")
 
@@ -775,6 +823,7 @@ def cmd_build(root: Path, args) -> int:
     if old.exists() and not _locked(old):
         old.unlink()
     (root / "bin" / (name + ".commit")).write_text(commit + "\n", encoding="utf-8")
+    (root / "bin" / (name + ".source")).write_text(source + "\n", encoding="utf-8")
     print(f"Built bin/{name}{EXE}" + (f" (clones {url})" if url else ""))
     return 0
 
@@ -930,6 +979,19 @@ def main() -> int:
     if command is None:
         parser.print_help()
         return 0
+    from dotfiles_setup.tui import set_title
+    set_title(f"dotfiles {command}")  # (the old tab name comes back at exit)
+    if FROZEN and root is not None and command not in ("build", "release", "bootstrap"):
+        if os.environ.get("DOTFILES_SELF_UPDATED") == "1":
+            install_command(root)  # (rerun by an older binary: this one goes on PATH)
+        elif command != "update":  # (update pulls from GitHub first, then checks)
+            stale = running_stale(root)
+            if stale:
+                print("dotfiles")
+                if rebuild_binary(root, stale):
+                    print()
+                    return rerun_from_new_binary(root)
+                print("  carrying on with this binary\n")
     if command == "setup" and root is None:
         root = bundled("programs.toml").parent  # the program list packed into the binary
     code = commands[command](root, args)
@@ -945,6 +1007,8 @@ def quit_now(message: str, code: int) -> None:
         if sys.stdout.isatty():
             sys.stdout.write("\x1b[?25h")
         print(f"\n{message}", flush=True)
+        from dotfiles_setup.tui import restore_title  # (os._exit skips atexit)
+        restore_title()
     finally:
         os._exit(code)
 

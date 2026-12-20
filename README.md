@@ -175,6 +175,12 @@ behind the clone is), and if the binary's source changed since it was built,
 rebuilds it (installing Python 3 first if there's none) and carries on with
 the new binary. `--list` only reports. No other command contacts GitHub.
 
+Every other command run from the binary (except `build`, `release` and
+`bootstrap`) checks the same before it starts: the binary records a hash of
+`dotfiles.py`, `dotfiles_setup/` and `programs.toml` (uncommitted edits
+count), and when the source no longer matches it rebuilds and reruns the
+command from the new binary, which also becomes the `dotfiles` command.
+
 It lists only installed programs with a newer version, all checked, plus:
 - **System packages** (Linux): `yay -Syu` (or `pacman -Syu`) on Arch, `apt
   upgrade` on Debian. Programs from pacman or apt are updated by this one

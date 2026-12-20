@@ -261,6 +261,7 @@ def update_items(ctx: Context, catalog: dict) -> list[Item]:
                                        f"{i.label} ({i.status.split(':')[0]})" for i in its) or "up to date"),
                                    "update" if any(i.tone == "update" for i in its) else "ok"))
         package_list = packages.result()
+    inst.keep_title()
     infos = [info for info, _ in found]
     chosen = [(it, spec) for ((_, spec), (_, it)) in zip(programs, found) if it]
     # Toolchains a chosen method needs, when they're missing (e.g. building

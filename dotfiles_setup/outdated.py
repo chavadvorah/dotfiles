@@ -29,6 +29,8 @@ def _run(cmd: list[str], ok=(0,), cwd: str | None = None, timeout: int = 60) -> 
                            timeout=timeout, stdin=subprocess.DEVNULL, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise CheckFailed(f"{cmd[0]}: {e}")
+    finally:
+        inst.keep_title()
     if r.returncode not in ok:
         last = (r.stderr.strip() or r.stdout.strip()).splitlines()
         raise CheckFailed(f"{' '.join(cmd[:3])} exited with {r.returncode}"
@@ -198,31 +200,34 @@ def _nvim_dirs() -> tuple[Path, Path]:
 
 
 def nvim_plugins() -> list[str]:
-    """lazy-lock.json's commits against each plugin's branch on its remote
-    (what :Lazy update moves to)."""
+    """Each plugin's checked-out commit against its branch on its remote
+    (what :Lazy update moves to). The checkout, not lazy-lock.json: `dotfiles
+    install` can put an older lock file in place of the live one."""
     config, plugins = _nvim_dirs()
     try:
         lock = json.loads((config / "lazy-lock.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise CheckFailed(f"lazy-lock.json: {e}")
 
-    def head(name: str, entry: dict) -> str | None:
+    def heads(name: str, entry: dict) -> tuple[str, str | None]:
+        """(checked-out commit, the branch's newest on the remote)."""
         repo = plugins / name
+        have = _run(["git", "-C", str(repo), "rev-parse", "HEAD"]).strip()
         url = _run(["git", "-C", str(repo), "remote", "get-url", "origin"]).strip()
         line = _run(["git", "ls-remote", url, f"refs/heads/{entry['branch']}"], timeout=30).split()
-        return line[0] if line else None
+        return have, (line[0] if line else None)
 
     out, failed = [], []
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        futures = {name: pool.submit(head, name, e) for name, e in lock.items() if "branch" in e}
+        futures = {name: pool.submit(heads, name, e) for name, e in lock.items() if "branch" in e}
         for name, f in sorted(futures.items()):
             try:
-                sha = f.result()
+                have, newest = f.result()
             except CheckFailed:
                 failed.append(name)
                 continue
-            if sha and sha != lock[name]["commit"]:
-                out.append(f"{name} {lock[name]['commit'][:7]} → {sha[:7]}")
+            if newest and newest != have:
+                out.append(f"{name} {have[:7]} → {newest[:7]}")
     if failed and len(failed) == len(futures):
         raise CheckFailed("git ls-remote failed for every plugin")
     return out
