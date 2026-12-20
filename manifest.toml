@@ -46,11 +46,16 @@ repo    = "vifm/vifmrc"
 windows = "{APPDATA}/Vifm/vifmrc"
 linux   = "{XDG_CONFIG_HOME}/vifm/vifmrc"
 
-# Color schemes (vifmrc uses 'nord'): cloned on install, not stored here
+# Color schemes: cloned on install (before files are copied), not stored here
 [[clone]]
 url     = "https://github.com/vifm/vifm-colors"
 windows = "{APPDATA}/Vifm/colors"
 linux   = "{XDG_CONFIG_HOME}/vifm/colors"
+
+[[file]]
+repo    = "vifm/colors/catppuccin.vifm"        # vifmrc's scheme; not in vifm-colors
+windows = "{APPDATA}/Vifm/colors/catppuccin.vifm"
+linux   = "{XDG_CONFIG_HOME}/vifm/colors/catppuccin.vifm"
 
 # ─── Claude Code ────────────────────────────────────────────────────────────
 [[file]]
@@ -64,14 +69,23 @@ windows = "{HOME}/.claude/settings.json"
 linux   = "{HOME}/.claude/settings.json"
 
 [[file]]
-repo    = "claude/hooks/inline_command_guard.py"  # PreToolUse hook (settings.json)
-windows = "{HOME}/.claude/hooks/inline_command_guard.py"
-linux   = "{HOME}/.claude/hooks/inline_command_guard.py"
+repo    = "claude/hooks/shell_guard.py"        # Bash/PowerShell pre/post hook (settings.json)
+windows = "{HOME}/.claude/hooks/shell_guard.py"
+linux   = "{HOME}/.claude/hooks/shell_guard.py"
 
 [[file]]
-repo    = "claude/hooks/test_inline_command_guard.py"  # its tests
-windows = "{HOME}/.claude/hooks/test_inline_command_guard.py"
-linux   = "{HOME}/.claude/hooks/test_inline_command_guard.py"
+repo    = "claude/hooks/test_shell_guard.py"   # its tests
+windows = "{HOME}/.claude/hooks/test_shell_guard.py"
+linux   = "{HOME}/.claude/hooks/test_shell_guard.py"
+
+[[file]]
+repo    = "claude/hooks/notify.py"             # Stop/question notification hook
+windows = "{HOME}/.claude/hooks/notify.py"
+linux   = "{HOME}/.claude/hooks/notify.py"
+
+[[file]]
+repo    = "claude/hooks/toast.ps1"             # notify.py's Windows toast
+windows = "{HOME}/.claude/hooks/toast.ps1"
 
 # ─── Windows Terminal ───────────────────────────────────────────────────────
 [[file]]

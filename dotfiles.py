@@ -534,6 +534,17 @@ def cmd_install(root: Path, args) -> int:
     stamp = timestamp()
     dry = "(dry run) " if args.dry_run else ""
     changed = 0
+    # Clones first: a tracked file inside a clone's folder would create the
+    # folder, and an existing folder is never cloned into.
+    for url, dest in clones:
+        if dest.exists():
+            continue
+        print(f"  {dry}clone     {url} -> {dest}")
+        if not args.dry_run:
+            if not shutil.which("git"):
+                print("            skipped: git is not installed")
+                continue
+            subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
     for e in files:
         s = state(e)
         if s in ("ok",):
@@ -555,15 +566,6 @@ def cmd_install(root: Path, args) -> int:
             shutil.copyfile(e.repo, e.real)
             if e.executable and os_key() != "windows":
                 os.chmod(e.real, 0o755)
-    for url, dest in clones:
-        if dest.exists():
-            continue
-        print(f"  {dry}clone     {url} -> {dest}")
-        if not args.dry_run:
-            if not shutil.which("git"):
-                print("            skipped: git is not installed")
-                continue
-            subprocess.run(["git", "clone", "-q", url, str(dest)], check=True)
     print(f"{dry}Config files: {changed} installed, {len(files) - changed} unchanged")
     if not args.dry_run:
         install_command(root)

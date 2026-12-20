@@ -146,7 +146,7 @@ set grepprg="grep -n -H -I -r -s %i %a %s"
 set milleroptions+=rpreview:all
 
 " List of color schemes to try (picks the first one supported by the terminal)
-colorscheme nord
+colorscheme catppuccin nord
 
 " ------------------------------------------------------------------------------
 " Bookmarks

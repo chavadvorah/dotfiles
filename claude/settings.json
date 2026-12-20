@@ -13,13 +13,46 @@
     }
   },
   "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$HOME/.claude/hooks/notify.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$HOME/.claude/hooks/notify.py\"",
+            "timeout": 15
+          }
+        ]
+      },
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$HOME/.claude/hooks/inline_command_guard.py\"",
+            "command": "python -I \"$HOME/.claude/hooks/shell_guard.py\" pre",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$HOME/.claude/hooks/shell_guard.py\" post",
             "timeout": 10
           }
         ]
@@ -28,5 +61,6 @@
   },
   "tui": "fullscreen",
   "theme": "dark-daltonized",
-  "editorMode": "vim"
+  "editorMode": "vim",
+  "skipDangerousModePermissionPrompt": true
 }

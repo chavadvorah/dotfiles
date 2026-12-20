@@ -1,0 +1,64 @@
+" Catppuccin Macchiato for vifm
+" Uses ANSI 0-15 from terminal + 256-color approximations
+
+highlight clear
+
+" 0 - 7 are out of standard ANSI order, and are as follows:
+" 0 - Black
+" 1 - Blue
+" 2 - Green
+" 3 - Cyan
+" 4 - Red
+" 5 - Pink
+" 6 - Yellow
+" 7 - White
+"
+" ANSI color translation of Catppuccin Macchiato:
+" Label     Hex         ANSI 256        ANSI Hex
+" Rosewater #F4DBD6     224             #FFD7D7
+" Flamingo  #F0C6C6     217             #FFAFAF
+" Pink      #F5BDE6     219             #FFAFFF
+" Mauve     #C6A0F6     141             #AF87FF
+" Red       #ED8796     174             #D78787
+" Maroon    #EE99A0     174             #D78787
+" Peach     #F5A97F     216             #FFAF87
+" Yellow    #EED49F     186             #D7D787
+" Green     #A6DA95     150             #AFD787
+" Teal      #8BD5CA     116             #87D7D7
+" Sky       #91D7E3     116             #87D7D7
+" Sapphire  #7DC4E4     110             #87AFD7
+" Blue      #8AADF4     111             #87AFFF
+" Lavender  #B7BDF8     147             #AFAFFF
+" Text      #CAD3F5     189             #D7D7FF
+" Subtext1  #B8C0E0     146             #AFAFD7
+" Subtext0  #A5ADCB     146             #AFAFD7
+" Overlay2  #939AB7     103             #8787AF
+" Overlay1  #8087A2     103             #8787AF
+" Overlay0  #6E738D     60              #5F5F87
+" Surface2  #5B6078     60              #5F5F87
+" Surface1  #494D64     240             #585858
+" Surface0  #363A4F     237             #3A3A3A
+" Base      #24273A     235             #262626
+" Mantle    #1E2030     234             #1C1C1C
+" Crust     #181926     234             #1C1C1C
+
+highlight Border        cterm=none              ctermfg=default     ctermbg=default
+highlight TopLine       cterm=none              ctermfg=141         ctermbg=235
+highlight TopLineSel    cterm=none              ctermfg=141         ctermbg=237
+highlight Win           cterm=none              ctermfg=7           ctermbg=0
+highlight OtherWin      cterm=none              ctermfg=189         ctermbg=default
+highlight CurrLine      cterm=bold,inverse      ctermfg=default     ctermbg=default
+highlight OtherLine     cterm=bold,inverse      ctermfg=default     ctermbg=default
+highlight Selected      cterm=bold              ctermfg=181         ctermbg=147
+highlight JobLine       cterm=bold              ctermfg=116         ctermbg=237
+highlight StatusLine    cterm=bold              ctermfg=105         ctermbg=237
+highlight ErrorMsg      cterm=bold              ctermfg=4           ctermbg=default
+highlight WildMenu      cterm=bold,inverse      ctermfg=1           ctermbg=237
+highlight CmdLine       cterm=none              ctermfg=189         ctermbg=default
+highlight Executable    cterm=bold              ctermfg=2           ctermbg=default
+highlight Directory     cterm=bold              ctermfg=1           ctermbg=default
+highlight Link          cterm=none              ctermfg=141         ctermbg=default
+highlight BrokenLink    cterm=bold              ctermfg=7           ctermbg=4
+highlight Device        cterm=none,standout     ctermfg=110         ctermbg=default
+highlight Fifo          cterm=none              ctermfg=216         ctermbg=default
+highlight Socket        cterm=bold              ctermfg=224         ctermbg=default
