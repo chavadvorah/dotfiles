@@ -919,6 +919,19 @@ release = { source = "claude" }
 [program.linux]
 release = { source = "claude" }
 
+# claude-mem's worker (bun:sqlite) and hook launcher (bun build --compile) need it
+[[program]]
+id = "bun"
+name = "Bun"
+group = "Accounts and Claude Code"
+command = "bun"
+repo = "oven-sh/bun"
+[program.windows]
+release = { asset = '^bun-windows-x64\.zip$' }
+replaces = { winget = "Oven-sh.Bun" }
+[program.linux]
+release = { asset = '^bun-linux-x64\.zip$' }
+
 # Plugin marketplaces that aren't built in, by name (for the plugins that
 # ~/.claude/settings.json enables)
 [claude.marketplaces]
