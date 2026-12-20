@@ -313,9 +313,19 @@ def setup_git_identity(dry_run: bool) -> None:
 
 def install_command(root: Path) -> None:
     """Puts bin/'s binary on PATH as `dotfiles`: bin\\dotfiles.exe plus bin\\
-    on the user PATH (Windows), a ~/.local/bin/dotfiles link (Linux)."""
+    on the user PATH (Windows), a ~/.local/bin/dotfiles link (Linux). Run from
+    the script (a plain clone), builds the binary first if bin/ has none."""
     from dotfiles_setup import installers as inst
     binary = root / "bin" / (binary_name() + EXE)
+    if not binary.exists() and not FROZEN:
+        _say(f"command   building bin/{binary.name} (not built yet) …", end_line=False)
+        r = subprocess.run([sys.executable, str(root / "dotfiles.py"), "build"],
+                           capture_output=True, text=True)
+        if r.returncode != 0 or not binary.exists():
+            _say("command   build failed; not on PATH", "error")
+            print("\n".join((r.stdout + r.stderr).strip().splitlines()[-8:]))
+            return
+        _say(f"command   built bin/{binary.name}", "ok")
     if not binary.exists():
         print(f"  command   no binary in bin/ yet: python dotfiles.py build")
         return

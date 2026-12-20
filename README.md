@@ -67,7 +67,8 @@ Afterwards, in a new terminal, `dotfiles <command>` works from any folder:
 PATH as `dotfiles.exe`; a `~/.local/bin/dotfiles` link on Linux).
 
 **By hand**, if git is already there: clone the repo and run
-`python dotfiles.py install --dry-run`, then `install`.
+`python dotfiles.py install --dry-run`, then `install`. Run this way, `install`
+builds the binary first if `bin/` has none (needs pip access for PyInstaller).
 
 `install` backs up any file it replaces as `<name>.bak-<date-time>` next to it,
 and clones the vifm color schemes if they're missing. Files that already match
