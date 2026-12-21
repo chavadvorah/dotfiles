@@ -2,6 +2,8 @@
 
 pre  (PreToolUse): exit 2 (block) on
      - a foreground command with a timeout over 2 minutes;
+     - foreground waiting: a sleep of 30 s or more, or a loop that sleeps
+       (Monitor, background tasks and their exit notifications replace polling);
      - multi-line or long inline code passed via powershell -Command, pwsh -c,
        bash -c, sh -c, python -c, node -e and the like (quoting breaks between layers);
      - an unquoted heredoc (<<EOF expands $ and backticks; <<'EOF' is allowed).
@@ -15,6 +17,23 @@ import sys
 
 LIMIT_MS = 120_000   # shell tools' default timeout
 INLINE_MAX = 150     # max inline payload length
+SLEEP_MAX_S = 30     # longest foreground sleep allowed
+
+# Sleep at command position only, so text like `-m "drop sleep 60"` doesn't match.
+_CMD_POS = r"(?:^|[;&|({\n]|\b(?:do|then|else)\b)\s*"
+SLEEP = re.compile(
+    _CMD_POS + r"""
+    (?:
+        sleep\s+(?P<sh>\d+(?:\.\d+)?)(?P<unit>[smhd]?)\b
+      | start-sleep(?:\s+-s(?:econds)?)?\s+(?P<ps>\d+(?:\.\d+)?)\b
+      | start-sleep\s+-m(?:illiseconds)?\s+(?P<ms>\d+)\b
+      | timeout(?:\.exe)?\s+/t\s+(?P<cmd>\d+)\b
+    )""",
+    re.I | re.X,
+)
+SLEEP_ANY = re.compile(_CMD_POS + r"(?:sleep|start-sleep|timeout(?:\.exe)?\s+/t)\b", re.I)
+LOOP = re.compile(r"(?:^|[;&|(\n])\s*(?:while|until|for|foreach|do)\b", re.I)
+UNIT_S = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 # Quoted heredoc and here-string bodies are literal content; excluded from matching.
 HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1.*?^\s*\2\s*$", re.S | re.M)
@@ -57,18 +76,41 @@ def inline_arg(rest):
     return rest.split("\n", 1)[0]
 
 
+WAIT_HINT = (
+    "Don't wait in the foreground: run it with run_in_background: true (you are notified "
+    "when it exits), and to follow progress arm Monitor on its log with a filter for "
+    "milestones, success, failures and stalls. Meanwhile do other ready work, or end the "
+    "turn (CLAUDE.md)."
+)
+
+
+def sleep_seconds(m):
+    if m.group("sh"):
+        return float(m.group("sh")) * UNIT_S[m.group("unit").lower()]
+    if m.group("ps"):
+        return float(m.group("ps"))
+    if m.group("ms"):
+        return int(m.group("ms")) / 1000
+    return float(m.group("cmd"))
+
+
 def pre(data):
     ti = data.get("tool_input") or {}
     cmd = ti.get("command") or ""
+    background = ti.get("run_in_background") is True
 
     timeout = ti.get("timeout")
-    if ti.get("run_in_background") is not True and isinstance(timeout, (int, float)) and timeout > LIMIT_MS:
-        block(
-            f"Blocked: {int(timeout) // 1000}s timeout in the foreground. "
-            "Re-run with run_in_background: true and monitor it (CLAUDE.md)."
-        )
+    if not background and isinstance(timeout, (int, float)) and timeout > LIMIT_MS:
+        block(f"Blocked: {int(timeout) // 1000}s timeout in the foreground. " + WAIT_HINT)
 
     stripped = HERESTRING.sub("", HEREDOC.sub("", cmd))
+
+    if not background:
+        if any(sleep_seconds(m) >= SLEEP_MAX_S for m in SLEEP.finditer(stripped)):
+            block(f"Blocked: foreground sleep of {SLEEP_MAX_S} s or more. " + WAIT_HINT)
+        if SLEEP_ANY.search(stripped) and LOOP.search(stripped):
+            block("Blocked: foreground polling loop. " + WAIT_HINT)
+
     if UNQUOTED_HEREDOC.search(stripped):
         block(
             "Blocked: unquoted heredoc expands $ and backticks. "
