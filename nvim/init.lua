@@ -633,15 +633,25 @@ if vim.fn.has("win32") == 1 then
     })
 end
 
--- Turns line wrapping off while table mode is on: wrapped rows look misaligned
+-- While table mode is on: easier keys for cells, and no line wrapping (wrapped
+-- rows look misaligned)
 do
-    local grp = make_augroup("table_mode_wrap")
+    local grp  = make_augroup("table_mode")
+    local keys = {
+        { "n",          "<Tab>",   "<Plug>(table-mode-motion-right)" },
+        { "n",          "<S-Tab>", "<Plug>(table-mode-motion-left)" },
+        { { "o", "x" }, "ic",      "<Plug>(table-mode-cell-text-object-i)" }, -- cic, dic, yic, vic
+        { { "o", "x" }, "ac",      "<Plug>(table-mode-cell-text-object-a)" },
+    }
     autocmd("User", {
         group    = grp,
         pattern  = "TableModeEnabled",
         callback = function()
             vim.w.wrap_before_tables = vim.wo.wrap
             vim.opt_local.wrap = false
+            for _, k in ipairs(keys) do
+                vim.keymap.set(k[1], k[2], k[3], { buffer = true, silent = true })
+            end
         end,
     })
     autocmd("User", {
@@ -651,6 +661,9 @@ do
             if vim.w.wrap_before_tables ~= nil then
                 vim.opt_local.wrap = vim.w.wrap_before_tables
                 vim.w.wrap_before_tables = nil
+            end
+            for _, k in ipairs(keys) do
+                pcall(vim.keymap.del, k[1], k[2], { buffer = true })
             end
         end,
     })
