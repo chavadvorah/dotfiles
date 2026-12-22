@@ -205,8 +205,7 @@ with `--only` for that. The checklist also has:
   afterwards); Claude plugins from marketplaces that don't update themselves
   (Claude Code and Anthropic's marketplaces do). Each shows what its check
   (the tool's own outdated listing, the package registry, or the plugin's git
-  branch or marketplace) found, or "couldn't check" (offline, say). opam can't
-  be checked without a slow `opam update`, so it shows "not checked".
+  branch or marketplace) found, or "couldn't check" (offline, say).
 
 How a program is updated depends on where it came from:
 - **dotfiles' own copy:** reinstalled the same way (build or release).

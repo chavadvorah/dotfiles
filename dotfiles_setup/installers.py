@@ -1476,6 +1476,9 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
             cmd += ["--override", pkg["winget_override"]]
         # (already there and current: winget says so and exits with 0x8A15002B)
         label = f"{'updating' if upgrade else 'installing'} {prog['name']} with winget"
+        if upgrade and spec.get("winget_reinstall"):
+            reinstall_winget(ctx, prog, spec, name)
+            return
         try:
             ctx.system(cmd, label, ok_if=r"No available upgrade found")
         except SetupError as e:
@@ -1490,7 +1493,14 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
                 raise SetupError("the installer doesn't match winget's catalog (the publisher "
                                  "changed it); try again in a few hours") from None
         refresh_path_from_registry()
-        check_on_path(ctx, prog, spec)
+        try:
+            check_on_path(ctx, prog, spec)
+        except SetupError:
+            if not spec.get("winget_reinstall"):
+                raise
+            # Registered as installed, but its files are gone (an upgrade that went wrong)
+            print(f"  {prog['command']} is missing: reinstalling")
+            reinstall_winget(ctx, prog, spec, name)
     elif manager == "choco":
         verb = "upgrade" if upgrade else "install"
         ctx.queue_admin(f"{verb.title()} {prog['name']} (Chocolatey)", f"choco {verb} {name} -y --no-progress")
@@ -1506,6 +1516,33 @@ def install_pkg(ctx: Context, prog: dict, spec: dict, upgrade: bool = False) -> 
             ctx.apt_updated = True
         cmd = ["sudo", "apt-get", "install", "-y", *(["--only-upgrade"] if upgrade else []), name]
         ctx.system(cmd, f"{'updating' if upgrade else 'installing'} {prog['name']}")
+
+
+def reinstall_winget(ctx: Context, prog: dict, spec: dict, name: str) -> None:
+    """Uninstalls, waits until the files are gone, then installs. winget's own
+    upgrade starts the new installer while the old uninstaller still runs in
+    the background (NSIS restarts itself from a temp folder and returns), and
+    it then deletes some of the new files."""
+    ctx.system(["winget", "uninstall", "--id", name, "-e", "--silent", "--accept-source-agreements",
+                "--disable-interactivity"], f"removing the old {prog['name']}")
+    folders = spec.get("pkg_bin", [])
+    folders = [Path(os.path.expandvars(f)) for f in ([folders] if isinstance(folders, str) else folders)]
+    if not ctx.test_mode:
+        wait_until_gone(folders)
+    ctx.system(["winget", "install", "--id", name, "-e", "--silent", "--accept-package-agreements",
+                "--accept-source-agreements"], f"installing {prog['name']} with winget")
+    refresh_path_from_registry()
+    check_on_path(ctx, prog, spec)
+
+
+def wait_until_gone(folders: list[Path], timeout: float = 60) -> None:
+    end = time.monotonic() + timeout
+    while left := [f for f in folders if f.exists()]:
+        if time.monotonic() > end:
+            raise SetupError(f"the old copy is still in {left[0]}: close programs that use it, "
+                             "delete the folder, then try again")
+        time.sleep(0.5)
+    time.sleep(2)  # (the uninstaller's last steps: registry, shortcuts)
 
 
 def nvm_present() -> bool:

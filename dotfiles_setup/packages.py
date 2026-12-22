@@ -63,10 +63,8 @@ def _tool_item(key: str, label: str, found: list | None, error: str | None, note
         it.tone = "update"
     elif error:
         it.status, it.tone = f"couldn't check: {error}", "error"
-    elif found == []:
+    else:
         it.status, it.tone, it.locked = "up to date", "ok", True
-    else:  # (no way to check without changing something)
-        it.status, it.tone = "not checked; tick to update", "unknown"
     return it
 
 
@@ -78,8 +76,8 @@ def package_items(ctx: Context, catalog: dict, only: set | None = None) -> list[
     def via(tool: str) -> list[tuple[dict, str]]:
         return [(p, spec["via"][tool]) for p, spec in programs
                 if tool in spec.get("via", {}) and shutil.which(p["command"])]
-    # key: (label, commands, check; None: can't be checked)
-    tools: dict[str, tuple[str, list[list[str]], Callable | None]] = {}
+    # key: (label, commands, check)
+    tools: dict[str, tuple[str, list[list[str]], Callable]] = {}
     if shutil.which("npm"):
         prefix = [] if WINDOWS else ["--prefix", str(ctx.home / ".local")]
         tools["npm"] = ("npm global packages", [["npm", "update", "-g", *prefix]],
@@ -102,8 +100,7 @@ def package_items(ctx: Context, catalog: dict, only: set | None = None) -> list[
             ["ghcup", "install", t, "recommended", "--set"] for t in names],
             lambda: outdated.ghcup(names))
     if shutil.which("opam") and "default" in inst.run_quiet(["opam", "switch", "list", "--short"]).split():
-        # (knowing what's outdated needs `opam update` first, which takes minutes)
-        tools["opam"] = ("OCaml packages", [["opam", "update"], ["opam", "upgrade", "--yes"]], None)
+        tools["opam"] = ("OCaml packages", [["opam", "update"], ["opam", "upgrade", "--yes"]], outdated.opam)
     if shutil.which("cs") and via("cs"):
         tools["cs"] = ("Coursier apps", [["cs", "update"]], lambda: outdated.coursier(inst.via_bin("cs")))
     if shutil.which("luarocks") and via("luarocks"):
@@ -112,7 +109,7 @@ def package_items(ctx: Context, catalog: dict, only: set | None = None) -> list[
                              lambda: outdated.luarocks(rocks))
     if only:
         tools = {k: t for k, t in tools.items() if f"pkgs-{k}" in only}
-    checks_to_run = {k: c for k, (_, _, c) in tools.items() if c}
+    checks_to_run = {k: c for k, (_, _, c) in tools.items()}
     if shutil.which("nvim") and (not only or "nvim-update" in only):
         checks_to_run["nvim"] = outdated.nvim_plugins
     if shutil.which("claude") and (not only or "claude-update" in only):

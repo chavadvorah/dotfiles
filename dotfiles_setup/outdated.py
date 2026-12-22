@@ -233,6 +233,25 @@ def nvim_plugins() -> list[str]:
     return out
 
 
+# ─── opam ───────────────────────────────────────────────────────────────────
+
+def opam() -> list[str]:
+    """What `opam upgrade` would change, after refreshing opam's package lists.
+    (Newer versions that conflict with installed packages don't count: opam
+    leaves those alone.)"""
+    _run(["opam", "update"], timeout=180)
+    return parse_opam(_run(["opam", "upgrade", "--show-actions"]))
+
+
+def parse_opam(text: str) -> list[str]:
+    if "Nothing to do" in text:
+        return []
+    found = re.findall(r"\b(?:upgrade|downgrade)\s+(\S+)\s+(\S+)(?: \(pinned\))? to (\S+)", text)
+    if not found and "=====" not in text and "following actions" not in text:
+        raise CheckFailed("opam upgrade: unreadable output")
+    return [f"{name} {a} → {b}" for name, a, b in found] or ["other package changes"]
+
+
 # ─── Claude Code plugins ────────────────────────────────────────────────────
 
 # Anthropic's own marketplaces update themselves; others don't unless told to

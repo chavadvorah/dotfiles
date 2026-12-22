@@ -26,7 +26,7 @@ class Item:
     group: str
     label: str
     status: str = ""
-    tone: str = "missing"          # ok | update | missing | error | unknown
+    tone: str = "missing"          # ok | update | missing | error
     checked: bool = False
     methods: list = field(default_factory=list)     # labels shown (winget, npm, ...)
     method_keys: list = field(default_factory=list)  # build | release | pkg | via

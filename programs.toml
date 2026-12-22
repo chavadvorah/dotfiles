@@ -27,6 +27,9 @@
 #            installers that don't add themselves to PATH when run silently:
 #            added to the user PATH. Without it, a package install whose
 #            command still isn't on PATH counts as failed.
+#   winget_reinstall  (Windows) upgrade by uninstalling, waiting for pkg_bin to
+#            go, then installing: for uninstallers that keep running after
+#            winget moves on, and delete new files
 #   opam_below  { package = "version" }: with an opam install, that package is
 #            pinned to its newest release below version (a dependency that
 #            broke the program); `opam pin remove <package>` lifts it
@@ -672,6 +675,7 @@ command = "swipl"
 [program.windows]
 pkg = { winget = "SWI-Prolog.SWI-Prolog" }
 pkg_bin = "%ProgramFiles%/swipl/bin"
+winget_reinstall = true
 [program.linux]
 pkg = { pacman = "swi-prolog", apt = "swi-prolog" }
 
