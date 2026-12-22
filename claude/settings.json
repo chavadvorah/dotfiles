@@ -1,17 +1,4 @@
 {
-  "enabledPlugins": {
-    "claude-mem@thedotmack": true,
-    "lua-lsp@claude-plugins-official": true,
-    "greptile@claude-plugins-official": true
-  },
-  "alwaysThinkingEnabled": true,
-  "showThinkingSummaries": true,
-  "viewMode": "verbose",
-  "modelSettings": {
-    "claude-opus-5-5": {
-      "effortLevel": "high"
-    }
-  },
   "hooks": {
     "Stop": [
       {
@@ -59,8 +46,22 @@
       }
     ]
   },
+  "enabledPlugins": {
+    "claude-mem@thedotmack": true,
+    "lua-lsp@claude-plugins-official": true,
+    "greptile@claude-plugins-official": true,
+    "csharp-lsp@claude-plugins-official": true
+  },
+  "viewMode": "verbose",
+  "alwaysThinkingEnabled": true,
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "high"
+    }
+  },
   "tui": "fullscreen",
+  "showThinkingSummaries": true,
+  "skipDangerousModePermissionPrompt": true,
   "theme": "dark-daltonized",
-  "editorMode": "vim",
-  "skipDangerousModePermissionPrompt": true
+  "editorMode": "vim"
 }
