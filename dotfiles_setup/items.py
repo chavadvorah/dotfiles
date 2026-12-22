@@ -26,7 +26,7 @@ class Item:
     group: str
     label: str
     status: str = ""
-    tone: str = "missing"          # ok | update | missing | error
+    tone: str = "missing"          # ok | update | missing | error | unknown
     checked: bool = False
     methods: list = field(default_factory=list)     # labels shown (winget, npm, ...)
     method_keys: list = field(default_factory=list)  # build | release | pkg | via
@@ -91,7 +91,7 @@ class Item:
 
 def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
     info = {"path": None, "version": None, "latest": None, "release": None, "tag": None,
-            "error": None}
+            "error": None, "in_place": None}
     detect = prog.get("detect", "")
     if detect == "vswhere":
         v = inst.vswhere("catalog_productDisplayVersion")
@@ -133,6 +133,14 @@ def detect_program(ctx: Context, prog: dict, spec: dict) -> dict:
             info["latest"] = inst.version_tuple(newest)
     except Exception as e:  # offline, rate-limited, ...
         info["error"] = str(e)
+    if WINDOWS and info["path"] and not info.get("broken") and not {"release", "build"} & set(spec):
+        # Nothing upstream to compare with: ask the package manager that installed it
+        origin = inst.detect_origin(ctx, spec, info["path"])
+        if origin.kind in ("winget", "choco"):
+            table = inst.winget_upgrades(ctx) if origin.kind == "winget" else inst.choco_upgrades(ctx)
+            found = table.get(origin.ident.lower())
+            if found:
+                info["in_place"] = (origin.kind, origin.ident, *map(inst.version_tuple, found))
     return info
 
 
@@ -143,6 +151,9 @@ def check_result(prog: dict, info: dict) -> tuple[str, str]:
         return f"{name} won't start", "error"
     if not info["path"]:
         return f"{name} not found", "missing"
+    if info["in_place"]:
+        v, latest = info["in_place"][2:]
+        return f"{name} {version_text(v)} found, {version_text(latest)} available", "update"
     if inst.older(v, latest):
         return f"{name} {version_text(v)} found, {version_text(latest)} available", "update"
     unknown = " (latest unknown)" if info["error"] else ""
@@ -156,6 +167,12 @@ def item_result(value) -> tuple[str, str]:
         group = value[0].group if value else "Settings"
         return f"{group}: {on} of {len(value)} on", "ok" if on == len(value) else "missing"
     return f"{value.label}: {value.status}", value.tone
+
+
+def packages_result(items: list) -> tuple[str, str]:
+    newer = [i.label for i in items if i.tone == "update"]
+    return ("Packages and plugins: " + (", ".join(newer) + " outdated" if newer else "nothing newer found"),
+            "update" if newer else "ok")
 
 
 def where_from(ctx: Context, path: str | None) -> str:
@@ -256,6 +273,12 @@ def program_item(ctx: Context, prog: dict, spec: dict, info: dict) -> Item:
     if info.get("broken"):
         notes.insert(0, info["broken"])
     item.note = " · ".join(notes)
+    if info["in_place"]:
+        kind, ident, have, newest = info["in_place"]
+        item.status = f"{version_text(have)} → {version_text(newest)}  ({kind} {ident})"
+        item.tone, item.locked = "update", False
+        item.methods, item.method_keys, item.method, item.needs = [f"{kind} upgrade"], ["upgrade"], 0, {}
+        item.note = f"{kind} upgrade {ident}, in place"
     if prog["id"] == "node" and inst.nvm_present():
         # nvm manages Node here: no second copy beside it
         item.methods, item.method_keys, item.method = ["nvm"], ["nvm"], 0
@@ -614,14 +637,14 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
 
     def install_wsl(i: Item, c: Context) -> None:
         if state == "restart":  # (--only wsl checks it even when locked)
-            raise SetupError("restart Windows to finish WSL, then run dotfiles setup again")
+            raise SetupError("restart Windows to finish WSL, then run dotfiles install prog again")
         if state in ("missing", "no feature"):
             c.queue_admin("Install WSL", "wsl --install --no-distribution")
         exe = str(store_wsl).replace("'", "''")
         c.queue_admin("Install Arch Linux in WSL",
                       f"& '{exe}' --install -d archlinux --no-launch; "
                       "if ($LASTEXITCODE) { Write-Host '  If WSL was just installed: reboot, "
-                      "then run dotfiles setup again' }")
+                      "then run dotfiles install prog again' }")
     it.run = install_wsl
     items.append(it)
     return items
@@ -665,21 +688,33 @@ def build_items(ctx: Context, catalog: dict, identity_file: Path, set_identity: 
               "ssh": "SSH key", "gh-login": "GitHub sign-in", "claude-login": "Claude sign-in",
               "claude-plugins": "Claude plugins", "windows": "Windows settings"}
     chosen = {k: m for k, m in makers.items() if not only or k in only or k == "windows"}
+    from .packages import package_items, system_item  # (it imports this module)
+    if not only or any(k.startswith("pkgs-") or k in ("nvim-update", "claude-update") for k in only):
+        chosen["packages"] = (package_items, ctx, catalog, only)
+        labels["packages"] = "packages and plugins"
     with checks("Checking programs and accounts") as (live, pool):
         live.expect(len(programs) + len(chosen))
         infos = list(pool.map(lambda ps: live.task(
             ps[0]["name"], detect_program, ctx, *ps,
             result=lambda info, p=ps[0]: check_result(p, info)), programs))
-        futures = {k: pool.submit(live.task, labels[k], *m, result=item_result)
+        futures = {k: pool.submit(live.task, labels[k], *m, result=packages_result if k == "packages" else item_result)
                    for k, m in chosen.items()}
         extra = {k: f.result() for k, f in futures.items()}
     inst.keep_title()
 
     prog_items = [program_item(ctx, p, s, info) for (p, s), info in zip(programs, infos)]
-    items = [i for i in prog_items if i.group != ACCOUNTS]
+    items = []
+    if not WINDOWS and (not only or "system" in only):
+        behind = [f"{p['name']} {version_text(i['version'])} → {version_text(i['latest'])}"
+                  for (p, s), i in zip(programs, infos)
+                  if i["path"] and inst.older(i["version"], i["latest"])
+                  and inst.detect_origin(ctx, s, i["path"]).kind in ("pacman", "apt")]
+        items += [x for x in [system_item(behind)] if x]
+    items += [i for i in prog_items if i.group != ACCOUNTS]
     items += [extra[k] for k in ("font", "nvim-plugins", "git-identity", "ssh", "gh-login") if k in extra]
     items += [i for i in prog_items if i.group == ACCOUNTS]
     items += [extra[k] for k in ("claude-login", "claude-plugins") if k in extra]
+    items += extra.get("packages", [])
     items += extra.get("windows", [])
     if only:
         items = [i for i in items if i.key in only or i.key in needs]
@@ -759,7 +794,7 @@ def run_setup(ctx: Context, catalog: dict, identity_file: Path, set_identity: Ca
             print(f"Not available here: {', '.join(sorted(unknown))}")
         select_only(items, only, prefer)
     update_deps(items)
-    return run_items(ctx, items, "dotfiles setup", assume_yes, list_only)
+    return run_items(ctx, items, "dotfiles install prog", assume_yes, list_only)
 
 
 def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, list_only: bool) -> int:

@@ -243,7 +243,7 @@ def readme(name: str, templates: list[Template], values: dict, catalog: dict, os
     lines = [f"# {name}", "", "TODO: one or two sentences on what this is.", "",
              "## Requirements", ""]
     lines += [f"- {progs.get(i, i)}" for i in dict.fromkeys(tools)]
-    lines += ["", "`dotfiles new` offers to install anything missing; `dotfiles setup` does too.", "",
+    lines += ["", "`dotfiles new` offers to install anything missing; `dotfiles install prog` does too.", "",
               "## Build, run, test", "", "```sh",
               "make setup   # dependencies (first time)", "make         # build",
               "make run", "make test", "make fmt     # format the code", "make clean", "```", ""]
@@ -310,7 +310,7 @@ def git_quiet(folder: Path, *args: str) -> bool:
 
 def create_github(folder: Path, name: str, visibility: str) -> None:
     if not shutil.which("gh"):
-        print("  gh isn't installed; skipped the GitHub repo (dotfiles setup --only gh,gh-login)")
+        print("  gh isn't installed; skipped the GitHub repo (dotfiles install prog --only gh,gh-login)")
         return
     result = subprocess.run(["gh", "repo", "create", name, f"--{visibility}", "--source", ".",
                              "--remote", "origin"], cwd=folder)

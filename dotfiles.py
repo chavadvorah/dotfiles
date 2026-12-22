@@ -4,14 +4,16 @@
 The real files (where each program reads them) are the source of truth:
 edit them as usual, then run `save` to copy them into this repo and commit.
 
-  status   show which files differ between this repo and their real locations
+  status   show which config files differ and which programs are installed
   diff     show the differences line by line
   save     copy the real files into this repo and commit them
-  install  copy this repo's files to their real locations (new machine);
-           anything it would replace is backed up first; then runs setup
-  setup    checklist: install or update programs (release or build from
-           git), toolchains, fonts, accounts (git, SSH, GitHub, Claude)
-           and Windows settings
+  install conf  copy this repo's files to their real locations; anything
+           it would replace is backed up first
+  install prog  checklist: install or update programs (release or build from
+           git), packages, plugins, toolchains, fonts, accounts (git, SSH,
+           GitHub, Claude) and Windows settings
+  install  both (new machine)
+  update   pull this repo from GitHub and rebuild the binary if it changed
   git-identity  set the git name and email for this machine
   build    build the standalone binary for this OS into bin/ (needs Python)
   release  upload bin/'s binaries to a new GitHub Release
@@ -397,20 +399,21 @@ def find_python() -> str | None:
     return None
 
 
-def self_update(root: Path, list_only: bool) -> int | None:
-    """`dotfiles update`, first: pull main from GitHub (fast-forward only, on
-    main with nothing local), rebuild the binary if its source changed, then
-    rerun the command with the new code. Returns the rerun's exit code, or
-    None to carry on."""
+def self_update(root: Path, list_only: bool) -> int:
+    """`dotfiles update`: pull main from GitHub (fast-forward only, on main with
+    nothing local), then rebuild the binary if its source changed. Returns
+    the exit code."""
     if not (root / ".git").exists() or not shutil.which("git"):
-        return None
+        print("update needs git, and a clone of the repo")
+        return 1
     print("dotfiles")
-    pulled = 0
+    pulled = failed = 0
     _say("Checking GitHub …", end_line=False)
     fetch = subprocess.run(["git", "-C", str(root), "fetch", "-q", "origin", "main"],
                            capture_output=True, text=True, timeout=60)
     if fetch.returncode != 0:
         _say("repo: GitHub unreachable, not checked", "missing")
+        failed = 1
     else:
         def count(spec: str) -> int:
             out = git(root, "rev-list", "--count", spec, check=False, capture=True).stdout
@@ -434,6 +437,7 @@ def self_update(root: Path, list_only: bool) -> int | None:
             _say(f"repo: pulled {commits}", "ok")
         else:
             _say("repo: git pull failed", "error")
+            failed = 1
 
     # The binary: built from the source it's next to? (this one, when it's
     # the binary running; else bin/'s, which `dotfiles` runs)
@@ -445,18 +449,14 @@ def self_update(root: Path, list_only: bool) -> int | None:
         _say(f"binary: {stale}", "update")
     else:
         rebuilt = rebuild_binary(root, stale)
+        failed = failed or not rebuilt
         if rebuilt and not FROZEN:
             install_command(root)
-    print()
-    if list_only:
-        return None
-    if FROZEN and rebuilt:
-        return rerun_from_new_binary(root)
-    if not FROZEN and pulled:
-        env = {**os.environ, "DOTFILES_SELF_UPDATED": "1"}
-        return subprocess.run([sys.executable, str(root / "dotfiles.py"), *sys.argv[1:]],
-                              env=env).returncode
-    return None
+    if pulled:
+        print("\n`dotfiles status` shows what differs; `dotfiles install` applies it.")
+    if FROZEN and rebuilt:  # (the new binary puts itself on PATH)
+        return rerun_from_new_binary(root) or int(failed)
+    return int(failed)
 
 
 # ─── Is the binary built from the source next to it? ────────────────────────
@@ -539,6 +539,17 @@ def rerun_from_new_binary(root: Path) -> int:
 
 
 def cmd_status(root: Path, args) -> int:
+    if args.target != "prog":
+        config_status(root)
+    if args.target == "all":
+        print()
+    if args.target != "conf":
+        args.yes, args.list = False, True
+        return cmd_programs(root, args)
+    return 0
+
+
+def config_status(root: Path) -> None:
     files, clones = load_manifest(root)
     width = max((len(e.label) for e in files), default=0)
     for e in files:
@@ -546,8 +557,7 @@ def cmd_status(root: Path, args) -> int:
     for url, dest in clones:
         print(f"  {'ok' if dest.exists() else 'not cloned':<14} {url}  {dest}")
     print("\ndiffers: `diff` shows it, `save` keeps the live file | not saved: `save`"
-          " | not installed: `install`")
-    return 0
+          " | not installed: `install conf`")
 
 
 def cmd_diff(root: Path, args) -> int:
@@ -586,6 +596,16 @@ def cmd_save(root: Path, args) -> int:
 
 
 def cmd_install(root: Path, args) -> int:
+    if args.target == "prog":
+        return cmd_programs(root, args)
+    install_configs(root, args)
+    if args.target == "conf" or args.dry_run:
+        return 0
+    print()
+    return cmd_programs(root, args)
+
+
+def install_configs(root: Path, args) -> None:
     files, clones = load_manifest(root)
     stamp = timestamp()
     dry = "(dry run) " if args.dry_run else ""
@@ -625,16 +645,11 @@ def cmd_install(root: Path, args) -> int:
     print(f"{dry}Config files: {changed} installed, {len(files) - changed} unchanged")
     if not args.dry_run:
         install_command(root)
-    if args.dry_run or args.no_setup:
-        return 0
-    print()
-    args.yes, args.list = False, False
-    return cmd_setup(root, args)
 
 
 def cmd_bootstrap(root: Path | None, args) -> int:
     """New machine: install git if needed, clone the repo, put this binary in
-    its bin/, then run install (configs, then the setup checklist)."""
+    its bin/, then run install (configs, then the program checklist)."""
     url = args.repo or built_repo_url()
     dest = Path(args.dir).expanduser() if args.dir else DEFAULT_CLONE
     if not url:
@@ -649,7 +664,7 @@ def cmd_bootstrap(root: Path | None, args) -> int:
           f"  1. install git if missing\n"
           f"  2. clone {url} into {dest} (or pull)\n"
           f"  3. install the config files (replaced files are backed up)\n"
-          f"  4. open the setup checklist")
+          f"  4. open the program checklist")
     if not args.yes:
         try:
             if input("Continue? [Y/n] ").strip().lower() not in ("", "y", "yes"):
@@ -705,13 +720,13 @@ def cmd_bootstrap(root: Path | None, args) -> int:
 
     # 3 + 4. configs, then the checklist
     print()
-    args.dry_run, args.no_setup = False, False
+    args.target, args.dry_run, args.yes, args.list = "all", False, False, False
     code = cmd_install(dest, args)
     print("\nFrom now on: dotfiles <command> (in a new terminal)")
     return code
 
 
-def cmd_setup(root: Path, args) -> int:
+def cmd_programs(root: Path, args) -> int:
     from dotfiles_setup import Context, run_setup
     ctx = Context(placeholders(), os_key())
     only = {k.strip() for k in getattr(args, "only", "").split(",") if k.strip()} or None
@@ -722,14 +737,11 @@ def cmd_setup(root: Path, args) -> int:
 
 
 def cmd_update(root: Path, args) -> int:
-    from dotfiles_setup import Context
-    from dotfiles_setup.update import run_update
-    if os.environ.get("DOTFILES_SELF_UPDATED") != "1":
-        code = self_update(root, args.list)
-        if code is not None:
-            return code
-    catalog = load_catalog(root / "programs.toml")
-    return run_update(Context(placeholders(), os_key()), catalog, assume_yes=args.yes, list_only=args.list)
+    if args.yes:
+        print("Program updates are now in: dotfiles install prog", file=sys.stderr)
+    if os.environ.get("DOTFILES_SELF_UPDATED") == "1":
+        return 0  # (rerun by the older binary, which pulled and rebuilt)
+    return self_update(root, args.list)
 
 
 def cmd_new(root: Path, args) -> int:
@@ -832,7 +844,7 @@ def cmd_release(root: Path, args) -> int:
     """Uploads bin/'s binaries to a new GitHub Release, so a new machine can
     download one from .../releases/latest/download/<name>."""
     if not shutil.which("gh"):
-        sys.exit("release needs the GitHub CLI (gh), signed in: dotfiles setup --only gh,gh-login")
+        sys.exit("release needs the GitHub CLI (gh), signed in: dotfiles install prog --only gh,gh-login")
     binaries = sorted(p for p in (root / "bin").glob("dotfiles-*")
                       if p.is_file() and p.suffix in ("", ".exe"))
     if not binaries:
@@ -900,6 +912,43 @@ class HelpFormatter(argparse.HelpFormatter):
         return super()._format_action(action)
 
 
+TARGETS = {"conf": "conf", "config": "conf", "configs": "conf",
+           "prog": "prog", "program": "prog", "programs": "prog", "all": "all"}
+
+
+def add_target(p: argparse.ArgumentParser, conf: str, prog: str) -> None:
+    p.add_argument("target", nargs="?", default="all", metavar="conf|prog|all",
+                   help=f"conf: {conf}; prog: {prog}; all: both (default)")
+
+
+def add_program_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("-y", "--yes", action="store_true", help="prog: run the checked items without the checklist")
+    p.add_argument("--list", action="store_true", help="prog: only show the checklist's items")
+    p.add_argument("--only", default="", metavar="IDS",
+                   help="prog: comma-separated items to show/install, e.g. git,gh,gh-login")
+    p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],  # pkg: winget/pacman/aur/apt
+                   metavar="METHOD",
+                   help="prog: install method where a program offers it: build, release, pkg or via")
+
+
+def check_target(p: argparse.ArgumentParser, args) -> None:
+    """Resolves args.target, and rejects options that don't apply to it."""
+    target = TARGETS.get(args.target)
+    if not target:
+        p.error(f"unknown target '{args.target}': use conf, prog or all"
+                + (f" (for one program: install prog --only {args.target})" if args.command == "install" else ""))
+    args.target = target
+    if args.command != "install":
+        return
+    if target == "prog" and args.dry_run:
+        p.error("--dry-run is for conf; prog has --list")
+    if target == "conf" and args.yes:
+        p.error("--yes needs prog")
+    for option in ("list", "only", "prefer"):
+        if target != "prog" and getattr(args, option):
+            p.error(f"--{option} needs prog: dotfiles install prog --{option}")
+
+
 def main() -> int:
     # Print each line as it happens, so it stays in order with git's output
     # (and don't crash on ✓ or → when output goes to a pipe on Windows)
@@ -911,26 +960,22 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", title="commands", metavar="<command>")
     p = sub.add_parser("help", help="show this help, or a command's")
     p.add_argument("topic", nargs="?", metavar="command")
-    sub.add_parser("status", help="show which files differ")
+    p = sub.add_parser("status", help="show which config files differ and which programs are installed")
+    add_target(p, "config files", "programs")
     sub.add_parser("diff", help="show differences line by line (repo -> real file)")
     p = sub.add_parser("save", help="copy real files into the repo and commit")
     p.add_argument("-m", "--message", help="commit message")
     p.add_argument("--no-commit", action="store_true", help="copy and stop; don't commit")
-    p = sub.add_parser("install", help="copy repo files to their real locations")
-    p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen")
-    p.add_argument("--no-setup", action="store_true",
-                   help="only copy config files; skip the programs/accounts checklist")
-    p = sub.add_parser("setup", help="checklist to install programs, toolchains and accounts")
-    p.add_argument("-y", "--yes", action="store_true", help="run the checked items without the checklist")
-    p.add_argument("--list", action="store_true", help="only show what's installed and what's missing")
-    p.add_argument("--only", default="", metavar="IDS",
-                   help="comma-separated items to show/install, e.g. git,gh,gh-login")
-    p.add_argument("--prefer", choices=["build", "release", "pkg", "via"],  # pkg: winget/pacman/aur/apt
-                   metavar="METHOD",
-                   help="install method where a program offers it: build, release, pkg or via")
-    p = sub.add_parser("update", help="update installed programs, packages and plugins to the newest")
-    p.add_argument("-y", "--yes", action="store_true", help="update everything listed, without the checklist")
-    p.add_argument("--list", action="store_true", help="only show what would be updated")
+    p = sub.add_parser("install", help="install config files, programs or both")
+    add_target(p, "copy repo files to their real locations",
+               "checklist to install or update programs, packages and accounts")
+    p.add_argument("-n", "--dry-run", action="store_true", help="conf: show what would happen")
+    add_program_options(p)
+    p.add_argument("--no-setup", action="store_true", help=argparse.SUPPRESS)  # (old name of `install conf`)
+    add_program_options(sub.add_parser("setup"))  # (old name of `install prog`; not listed)
+    p = sub.add_parser("update", help="pull the dotfiles repo and rebuild the binary if it changed")
+    p.add_argument("--list", action="store_true", help="only show whether there's something new")
+    p.add_argument("-y", "--yes", action="store_true", help=argparse.SUPPRESS)  # (from before `install prog`)
     p = sub.add_parser("new", help="create a coding workspace (folders, Makefile, tools, git)")
     p.add_argument("name", nargs="?", help="workspace name, also its folder name")
     p.add_argument("--lang", metavar="LANGS",
@@ -961,19 +1006,29 @@ def main() -> int:
         (sub.choices[args.topic] if args.topic else parser).print_help()
         return 0
 
+    if args.command == "setup":
+        print("`dotfiles setup` is now `dotfiles install prog`\n", file=sys.stderr)
+        args.command, args.target, args.dry_run = "install", "prog", False
+    elif args.command == "install" and args.no_setup:
+        print("`dotfiles install --no-setup` is now `dotfiles install conf`\n", file=sys.stderr)
+        args.target = "conf"
+    if args.command in ("install", "status"):
+        check_target(sub.choices[args.command], args)
+
     commands = {"status": cmd_status, "diff": cmd_diff, "save": cmd_save,
-                "install": cmd_install, "setup": cmd_setup, "update": cmd_update, "new": cmd_new,
+                "install": cmd_install, "update": cmd_update, "new": cmd_new,
                 "git-identity": cmd_git_identity, "build": cmd_build,
                 "release": cmd_release, "bootstrap": cmd_bootstrap}
     root = repo_root()
     command = args.command
-    if root is None and command in (None, "install"):
+    programs_only = getattr(args, "target", None) == "prog"
+    if root is None and (command is None or command == "install" and args.target == "all"):
         # A downloaded binary, outside any clone: set the machine up
         command = "bootstrap"
         for name, value in (("repo", None), ("dir", None), ("yes", False)):
             if not hasattr(args, name):
                 setattr(args, name, value)
-    if root is None and command not in ("bootstrap", "setup"):
+    if root is None and command != "bootstrap" and not programs_only:
         sys.exit(f"Not inside the dotfiles repo. Run with no command to clone it to "
                  f"{DEFAULT_CLONE} and set up this machine, or run from the repo.")
     if command is None:
@@ -992,7 +1047,7 @@ def main() -> int:
                     print()
                     return rerun_from_new_binary(root)
                 print("  carrying on with this binary\n")
-    if command == "setup" and root is None:
+    if programs_only and root is None:
         root = bundled("programs.toml").parent  # the program list packed into the binary
     code = commands[command](root, args)
     if command == "bootstrap" and FROZEN and os_key() == "windows" and sys.stdin.isatty():

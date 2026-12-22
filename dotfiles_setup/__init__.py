@@ -1,4 +1,4 @@
-"""`dotfiles setup`: a checklist that installs programs and sets up accounts."""
+"""`dotfiles install prog`: a checklist that installs programs and sets up accounts."""
 
 from .installers import Context
 from .items import run_setup

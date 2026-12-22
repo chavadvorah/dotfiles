@@ -1,4 +1,4 @@
-"""What `dotfiles update`'s package tools would change. Each check asks its
+"""What the checklist's package tools would change. Each check asks its
 tool or registry without changing anything and returns the outdated entries
 ("name 1.0 → 1.1"), or raises CheckFailed when it can't tell (offline, ...)."""
 

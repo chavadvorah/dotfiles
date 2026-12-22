@@ -592,7 +592,7 @@ local previewers = {
     tex = function()
         for _, program in ipairs({ "latexmk", "perl", vim.fn.has("win32") == 1 and "SumatraPDF" or "zathura" }) do
             if vim.fn.executable(program) == 0 then
-                vim.notify("Preview: " .. program .. " not found (dotfiles setup installs it)", vim.log.levels.ERROR)
+                vim.notify("Preview: " .. program .. " not found (dotfiles install prog installs it)", vim.log.levels.ERROR)
                 return
             end
         end

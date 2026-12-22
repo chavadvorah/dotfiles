@@ -1,4 +1,4 @@
-# Programs offered by `dotfiles setup`, grouped as they appear in the checklist.
+# Programs offered by `dotfiles install prog`, grouped as they appear in the checklist.
 #
 # Each program can have, per OS ([program.windows] / [program.linux]):
 #   release  newest official binary. GitHub: repo + asset (regex on the file

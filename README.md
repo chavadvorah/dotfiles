@@ -14,13 +14,24 @@ a `windows`) location are used on that OS alone.
 Edit your config files where they live, as usual. Then, from this folder:
 
 ```
-python dotfiles.py status    # what differs between the repo and the real files
-python dotfiles.py diff      # the differences, line by line
-python dotfiles.py save      # copy the real files in and commit them
+python dotfiles.py status conf   # what differs between the repo and the real files
+python dotfiles.py diff          # the differences, line by line
+python dotfiles.py save          # copy the real files in and commit them
 ```
 
 `save -m "message"` sets the commit message; `save --no-commit` only copies.
 Running with no command shows the help.
+
+`install` and `status` take a target; without one they do both:
+
+| Target | `install` | `status` |
+|---|---|---|
+| `conf` (`config`, `configs`) | copies the repo's config files into place | which config files differ |
+| `prog` (`program`, `programs`) | opens the program checklist | which programs are installed or outdated |
+| `all` (default) | both | both |
+
+`update` pulls this repo and rebuilds the binary. The old `setup` and
+`install --no-setup` still work and print the new name.
 
 A program can't change the PATH of the terminal it runs in, so after an
 install, run `Update-Path` (PowerShell) or `update-path` (bash) to pick up
@@ -31,7 +42,7 @@ Don't edit the copies in this repo: `save` overwrites them with the real files.
 
 **Two machines:** `save` copies *this* machine's files in. Before saving on a
 machine whose files are older (say Arch after editing on Windows), run
-`git pull` and `install` there first, or `save` will bring the old versions
+`update` and `install conf` there first, or `save` will bring the old versions
 back into the repo.
 
 ## New machine
@@ -57,7 +68,7 @@ Started with no command, outside a clone, it runs `bootstrap`:
    Bash; Linux: pacman or apt),
 2. clones this repo to `~/dotfiles` (or updates it if it's already there),
 3. copies itself into `~/dotfiles/bin/` for everyday use,
-4. runs `install` (config files) and then the setup checklist.
+4. runs `install`: config files, then the program checklist.
 
 It asks once before starting. `bootstrap --dir <folder>` clones elsewhere;
 `--repo <url>` clones another repo (the URL is built into the binary).
@@ -67,7 +78,7 @@ Afterwards, in a new terminal, `dotfiles <command>` works from any folder:
 PATH as `dotfiles.exe`; a `~/.local/bin/dotfiles` link on Linux).
 
 **By hand**, if git is already there: clone the repo and run
-`python dotfiles.py install --dry-run`, then `install`. Run this way, `install`
+`python dotfiles.py install conf --dry-run`, then `install`. Run this way, `install`
 builds the binary first if `bin/` has none (needs pip access for PyInstaller).
 
 `install` backs up any file it replaces as `<name>.bak-<date-time>` next to it,
@@ -75,28 +86,28 @@ and clones the vifm color schemes if they're missing. Files that already match
 are left alone. If the `~/.gitconfig` it replaces has a name and email, they
 move into this machine's `~/.config/git/config` (see Git identity below).
 
-Then `install` opens the **setup checklist** (below). `install --no-setup`
-skips it.
+Then `install` opens the **program checklist** (below). `install conf` skips it.
 
 The Linux binary is built on Debian 13 (glibc 2.41): it runs there, on Arch
 and on anything newer, but not on older distros (Ubuntu 24.04, Debian 12).
 Use `python3 dotfiles.py install` there, or rebuild the binary on that
 machine (below).
 
-## Setup checklist
+## Program checklist
 
 ```
-python dotfiles.py setup           # the checklist (needs a terminal)
-python dotfiles.py setup --list    # just print what's installed and what's new
-python dotfiles.py setup --yes     # install everything checked, no checklist
+python dotfiles.py install prog               # the checklist (needs a terminal)
+python dotfiles.py install prog --only glow   # just the named items, ticked
+python dotfiles.py install prog --yes         # install everything ticked, no checklist
+python dotfiles.py status prog                # just print what's installed and what's new
 ```
 
 It checks every program in `programs.toml` against its latest release and
 shows a checklist, grouped: build tools, editor and shell, code tools, Unix
 tools, LaTeX, shell tools (Linux), language toolchains and language servers (for
 `new`, below), editor setup (font, Neovim plugins), accounts (git name and
-email, SSH key, GitHub and Claude sign-in, Claude plugins) and, on Windows,
-system settings (long paths, Explorer, Developer Mode, WSL).
+email, SSH key, GitHub and Claude sign-in, Claude plugins), packages and
+plugins (below) and, on Windows, system settings (long paths, Explorer, Developer Mode, WSL).
 
 - Marks: `[+]` install, `[↑]` upgrade (or reinstall a broken one), `[✓]`
   installed, kept, `[✗]` remove (red), `[ ]` nothing. Missing things start
@@ -147,7 +158,7 @@ system settings (long paths, Explorer, Developer Mode, WSL).
 - WSL: Windows 10's built-in `wsl.exe` only installs WSL and doesn't know Arch
   Linux; setup installs the Store WSL first, then Arch. A new WSL needs a
   restart before Arch can be added; until then the item is locked. Restart and
-  run setup again.
+  run `install prog` again.
 - Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.
@@ -165,36 +176,37 @@ are only printed.
 ## Updating
 
 ```
-python dotfiles.py update          # checklist of everything that has something newer
-python dotfiles.py update --list   # just print it
-python dotfiles.py update --yes    # update everything listed, no checklist
+python dotfiles.py update          # pull the repo, rebuild the binary
+python dotfiles.py update --list   # just say whether there's something new
 ```
 
-`update` first updates dotfiles itself: it pulls `main` from GitHub (only a
-fast-forward, on `main` with no local changes; otherwise it just says how far
-behind the clone is), and if the binary's source changed since it was built,
-rebuilds it (installing Python 3 first if there's none) and carries on with
-the new binary. `--list` only reports. No other command contacts GitHub.
+`update` pulls `main` from GitHub (only a fast-forward, on `main` with no local
+changes; otherwise it just says how far behind the clone is), and if the
+binary's source changed since it was built, rebuilds it (installing Python 3
+first if there's none). It changes no config files or programs: run `install`
+for those.
 
 Every other command run from the binary (except `build`, `release` and
-`bootstrap`) checks the same before it starts: the binary records a hash of
+`bootstrap`) checks the binary before it starts: it records a hash of
 `dotfiles.py`, `dotfiles_setup/` and `programs.toml` (uncommitted edits
 count), and when the source no longer matches it rebuilds and reruns the
 command from the new binary, which also becomes the `dotfiles` command.
 
-It lists only installed programs with a newer version, all checked, plus:
+### Programs and packages
+
+Outdated programs show in the program checklist, unticked: tick the ones to
+upgrade, or press `a` for everything. `--yes` doesn't upgrade them; name them
+with `--only` for that. The checklist also has:
 - **System packages** (Linux): `yay -Syu` (or `pacman -Syu`) on Arch, `apt
-  upgrade` on Debian. Programs from pacman or apt are updated by this one
-  item, since Arch only supports whole-system upgrades.
+  upgrade` on Debian.
 - **Packages and plugins:** npm global packages, uv tools, .NET tools,
   `go install`ed programs, `rustup update`, ghcup, Coursier, LuaRocks;
   Neovim plugins (`:Lazy update`, which rewrites lazy-lock.json: `save` it
   afterwards); Claude plugins from marketplaces that don't update themselves
-  (Claude Code and Anthropic's marketplaces do). Each is listed only when its
-  check (the tool's own outdated listing, the package registry, or the
-  plugin's git branch or marketplace) finds something newer, or shows
-  "couldn't check" (offline, say). opam can't be checked without a slow
-  `opam update`: it's listed unchecked.
+  (Claude Code and Anthropic's marketplaces do). Each shows what its check
+  (the tool's own outdated listing, the package registry, or the plugin's git
+  branch or marketplace) found, or "couldn't check" (offline, say). opam can't
+  be checked without a slow `opam update`, so it shows "not checked".
 
 How a program is updated depends on where it came from:
 - **dotfiles' own copy:** reinstalled the same way (build or release).
@@ -214,7 +226,7 @@ How a program is updated depends on where it came from:
 - A program that's installed but won't start (yay after a pacman upgrade)
   is offered for reinstalling.
 
-Run it from a plain terminal, not from inside Claude Code: moving Git
+Upgrade Git from a plain terminal, not from inside Claude Code: moving it
 changes the Git Bash that Claude Code runs commands in. Restart Claude Code
 afterwards.
 
@@ -248,7 +260,7 @@ workspace. With several languages each gets its own subfolder (`cpp/`,
   busted, Icarus Verilog, sqlite3, xmllint/xsltproc. On Windows the recipes
   run in PowerShell 7, on Linux in sh. Neovim's `:Make` runs `make`.
 - **Tools:** anything missing (compilers, build tools, the language server)
-  is offered in the setup checklist first; `--no-tools` skips that, `--yes`
+  is offered in the program checklist first; `--no-tools` skips that, `--yes`
   installs without the checklist. Neovim enables each language server that's
   installed.
 - **git:** the first commit goes on `main`, then you're on a `dev` branch.
