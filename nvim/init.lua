@@ -665,10 +665,37 @@ if vim.fn.has("win32") == 1 then
     })
 end
 
--- While table mode is on: easier keys for cells, and no line wrapping (wrapped
--- rows look misaligned)
+-- Realigns the table under the cursor, keeping the cursor on the same text
+local function realign_table()
+    if vim.fn["tablemode#table#IsRow"](".") ~= 1 then return end
+    local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+    -- Only padding changes, so the count of non-blanks before the cursor holds
+    local _, before = vim.api.nvim_get_current_line():sub(1, col):gsub("%S", "")
+    pcall(vim.cmd, "undojoin") -- one u undoes the edit and the realign (fails after an undo)
+    vim.cmd("TableModeRealign")
+    local line, pos = vim.api.nvim_get_current_line(), 0
+    for _ = 1, before do pos = line:find("%S", pos + 1) or pos end
+    local on_text = line:find("%S", pos + 1)
+    vim.api.nvim_win_set_cursor(0, { row, (on_text or pos) - 1 })
+end
+
+-- While table mode is on: easier keys for cells, realigning on leaving insert
+-- mode, and no line wrapping (wrapped rows look misaligned)
 do
     local grp  = make_augroup("table_mode")
+    autocmd("InsertLeave", {
+        group    = grp,
+        callback = function(args)
+            if not vim.b[args.buf].table_mode_active or vim.b[args.buf].table_mode_active == 0 then return end
+            -- Typing | leaves insert mode for a moment too: by the time this
+            -- runs, that's over and the mode is insert again
+            vim.schedule(function()
+                if vim.api.nvim_get_current_buf() == args.buf and vim.fn.mode() == "n" then
+                    realign_table()
+                end
+            end)
+        end,
+    })
     local keys = {
         { "n",          "<Tab>",   "<Plug>(table-mode-motion-right)" },
         { "n",          "<S-Tab>", "<Plug>(table-mode-motion-left)" },
