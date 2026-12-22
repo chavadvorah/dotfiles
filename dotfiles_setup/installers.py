@@ -658,7 +658,8 @@ def check_on_path(ctx: Context, prog: dict, spec: dict) -> None:
     """After a package-manager install: the command must run. Some installers
     don't add themselves to PATH when silent (Icarus Verilog); `pkg_bin` names
     their folder, which is then added to the user PATH."""
-    found = shutil.which(prog["command"])
+    # (the saved PATH: this terminal's may still have a folder an uninstaller took off it)
+    found = shutil.which(prog["command"], path=registry_path_list())
     if ctx.test_mode or (found and "\\windowsapps\\" not in found.lower()):  # (Store stubs)
         return
     folders = spec.get("pkg_bin", [])
