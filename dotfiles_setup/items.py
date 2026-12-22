@@ -510,6 +510,24 @@ def claude_plugins_item(ctx: Context, catalog: dict) -> Item:
     return item
 
 
+def wsl_state(store_wsl: Path) -> str:
+    """Where the Store WSL stands: "missing", "no feature" (Windows' own WSL
+    feature is off), "restart" (turned on, but Windows hasn't restarted since),
+    "no arch" or "installed"."""
+    if not store_wsl.exists():
+        return "missing"
+    raw = subprocess.run([str(store_wsl), "-l", "-q"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+    text = raw.replace(b"\0", b"").decode("utf-8", errors="ignore")  # (UTF-16)
+    if "archlinux" in text.lower():
+        return "installed"
+    if "WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED" not in text:  # (codes aren't translated)
+        return "no arch"
+    state = inst.run_quiet(["powershell", "-NoProfile", "-Command",
+                            "(Get-CimInstance Win32_OptionalFeature -Filter "
+                            "\"Name='VirtualMachinePlatform'\").InstallState"])
+    return "restart" if state.strip() == "1" else "no feature"
+
+
 def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
     import winreg
 
@@ -587,19 +605,17 @@ def windows_items(ctx: Context, identity_file: Path) -> list[Item]:
     # Microsoft's old distro list, which has no Arch. The Store WSL (in
     # Program Files) reads the current list.
     store_wsl = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "WSL" / "wsl.exe"
-    distros = ""
-    if store_wsl.exists():
-        raw = subprocess.run([str(store_wsl), "-l", "-q"], capture_output=True).stdout
-        distros = raw.decode("utf-16-le", errors="ignore").replace("\0", "")
-    on = "archlinux" in distros.lower()
+    state = wsl_state(store_wsl)
     it = Item(key="wsl", group=group, label="WSL + Arch Linux",
               note="Admin; a new WSL needs a reboot before Arch can be added")
-    it.status = "installed" if on else ("WSL installed, Arch Linux not" if store_wsl.exists()
-                                        else "not installed")
-    it.tone, it.locked, it.checked = ("ok", True, False) if on else ("missing", False, False)
+    it.status = {"installed": "installed", "restart": "restart Windows to finish WSL",
+                 "no arch": "WSL installed, Arch Linux not"}.get(state, "not installed")
+    it.tone, it.locked, it.checked = "ok" if state == "installed" else "missing", state in ("installed", "restart"), False
 
     def install_wsl(i: Item, c: Context) -> None:
-        if not store_wsl.exists():
+        if state == "restart":  # (--only wsl checks it even when locked)
+            raise SetupError("restart Windows to finish WSL, then run dotfiles setup again")
+        if state in ("missing", "no feature"):
             c.queue_admin("Install WSL", "wsl --install --no-distribution")
         exe = str(store_wsl).replace("'", "''")
         c.queue_admin("Install Arch Linux in WSL",

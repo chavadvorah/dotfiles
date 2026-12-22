@@ -146,7 +146,8 @@ system settings (long paths, Explorer, Developer Mode, WSL).
   once after refreshing the catalog.
 - WSL: Windows 10's built-in `wsl.exe` only installs WSL and doesn't know Arch
   Linux; setup installs the Store WSL first, then Arch. A new WSL needs a
-  reboot before Arch can be added: reboot and run setup again.
+  restart before Arch can be added; until then the item is locked. Restart and
+  run setup again.
 - Without signing in to GitHub (`gh auth login`), GitHub allows 60 version
   checks an hour; a few `--list` runs use that up and versions then show
   "latest unknown". Signing in lifts the limit.
