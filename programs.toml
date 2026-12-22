@@ -352,6 +352,20 @@ release = { asset = 'gh_.*_linux_amd64\.tar\.gz$' }
 build = { needs = ["go"], steps = ["go build -o {dest}/gh{exe} ./cmd/gh"] }
 pkg = { pacman = "github-cli", apt = "gh" }
 
+[[program]]
+id = "glow"
+name = "glow (Markdown viewer)"
+group = "Code tools"
+command = "glow"
+repo = "charmbracelet/glow"
+[program.windows]
+release = { asset = 'glow_.*_Windows_x86_64\.zip$' }
+build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.Version={version} -X main.CommitSHA={commit}" -o {dest}/glow{exe} .'] }
+[program.linux]
+release = { asset = 'glow_.*_Linux_x86_64\.tar\.gz$' }
+build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.Version={version} -X main.CommitSHA={commit}" -o {dest}/glow{exe} .'] }
+pkg = { pacman = "glow", apt = "glow" }
+
 # ─── Unix tools (Windows) ───────────────────────────────────────────────────
 
 [[program]]
