@@ -93,14 +93,14 @@ python dotfiles.py setup --yes     # install everything checked, no checklist
 
 It checks every program in `programs.toml` against its latest release and
 shows a checklist, grouped: build tools, editor and shell, code tools, Unix
-tools, shell tools (Linux), language toolchains and language servers (for
+tools, LaTeX, shell tools (Linux), language toolchains and language servers (for
 `new`, below), editor setup (font, Neovim plugins), accounts (git name and
 email, SSH key, GitHub and Claude sign-in, Claude plugins) and, on Windows,
 system settings (long paths, Explorer, Developer Mode, WSL).
 
 - Marks: `[+]` install, `[↑]` upgrade (or reinstall a broken one), `[✓]`
   installed, kept, `[✗]` remove (red), `[ ]` nothing. Missing things start
-  at `[+]`, except language toolchains and servers; outdated ones at `[✓]`.
+  at `[+]`, except LaTeX, language toolchains and servers; outdated ones at `[✓]`.
 - Keys: ↑/↓ or j/k move, Home jumps to the top, End to Continue, Space or Enter cycles an item's marks (remove
   always last), ←/→ or h/l change how a program is installed (**build** from
   the latest git tag, download the **release**, the package manager, or

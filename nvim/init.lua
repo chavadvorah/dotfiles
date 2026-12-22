@@ -50,11 +50,51 @@ require("lazy").setup({
     -- Enables the vifm file browser inside nvim
     { "vifm/vifm.vim" },
 
-    -- Provides a local markdown preview server
+    -- Renders markdown in a side window (:Preview); the file itself stays plain
     {
-        "iamcco/markdown-preview.nvim",
-        build = "cd app && npx --yes yarn install",
-        ft    = { "markdown" },
+        "MeanderingProgrammer/render-markdown.nvim",
+        ft   = { "markdown" },
+        opts = {
+            render_modes = false, -- no rendering in normal buffers ...
+            overrides    = { preview = { render_modes = true } }, -- ... only in the preview
+        },
+    },
+
+    -- ── LaTeX ─────────────────────────────────────────────────────────────
+    -- Provides compiling (latexmk), PDF preview (:Preview), motions, completion.
+    -- Loads itself by filetype; lazy-loading it breaks PDF-to-source jumps
+    {
+        "lervag/vimtex",
+        lazy = false,
+        init = function()
+            vim.g.tex_flavor = "latex" -- .tex files are LaTeX, not plain TeX
+            if vim.fn.has("win32") == 0 then
+                vim.g.vimtex_view_method = "zathura"
+                return
+            end
+            -- A separate settings folder, so SumatraPDF looks normal elsewhere
+            local dir = vim.fn.stdpath("data") .. "/sumatra-preview"
+            local settings = dir .. "/SumatraPDF-settings.txt"
+            if vim.fn.filereadable(settings) == 0 then
+                vim.fn.mkdir(dir, "p")
+                vim.fn.writefile({
+                    "ShowToolbar = false",
+                    "ShowMenubar = false",
+                    "ShowToc = false",
+                    "UseTabs = false",
+                    "RestoreSession = false",
+                    "CheckForUpdates = false",
+                    "DefaultZoom = fit width",
+                    "ReloadModifiedDocuments = true",
+                    "EnableTeXEnhancements = true",
+                    -- Double-click in the PDF jumps to the source line
+                    [[InverseSearchCmdLine = cmd /c start /min "" nvim --headless -c "VimtexInverseSearch %l '%f'"]],
+                }, settings)
+            end
+            vim.g.vimtex_view_general_viewer  = "SumatraPDF"
+            vim.g.vimtex_view_general_options = '-appdata "' .. dir:gsub("/", "\\")
+                .. '" -reuse-instance -forward-search @tex @line @pdf'
+        end,
     },
 
     -- ── LSP + Completion ──────────────────────────────────────────────────
@@ -410,6 +450,96 @@ local function lsp_tab_drop_list(list)
     }))
 end
 
+-- Removes the title bar of the SumatraPDF window showing pdf (Windows). The
+-- resize frame stays: without it Win+arrows can't snap the window.
+local function hide_pdf_title_bar(pdf)
+    local ffi = require("ffi")
+    if not pcall(function() return ffi.C.FindWindowExA end) then
+        ffi.cdef([[
+            void*    FindWindowExA(void*, void*, const char*, const char*);
+            int      GetWindowTextW(void*, uint16_t*, int);
+            intptr_t GetWindowLongPtrW(void*, int);
+            intptr_t SetWindowLongPtrW(void*, int, intptr_t);
+            int      SetWindowPos(void*, void*, int, int, int, int, unsigned int);
+        ]])
+    end
+    local user32     = ffi.load("user32")
+    local GWL_STYLE  = -16
+    local WS_CAPTION = 0x00C00000
+    local SWP_FLAGS  = 0x0037 -- keep size, position, z-order and focus; redraw the frame
+    local name       = vim.fs.basename(pdf)
+    local title      = ffi.new("uint16_t[512]")
+
+    local function find()
+        local win = nil
+        repeat
+            win = user32.FindWindowExA(nil, win, "SUMATRA_PDF_FRAME", nil)
+            if win ~= nil then
+                local len  = user32.GetWindowTextW(win, title, 512)
+                local text = vim.iconv(ffi.string(title, len * 2), "utf-16le", "utf-8") or ""
+                if text:sub(1, #name) == name then return win end
+            end
+        until win == nil
+    end
+
+    -- The window appears a moment after SumatraPDF starts: look for 10 s
+    local tries, timer = 0, vim.uv.new_timer()
+    timer:start(100, 100, vim.schedule_wrap(function()
+        if timer:is_closing() then return end
+        tries = tries + 1
+        local win = find()
+        if win then
+            local style = tonumber(user32.GetWindowLongPtrW(win, GWL_STYLE))
+            user32.SetWindowLongPtrW(win, GWL_STYLE, bit.band(style, bit.bnot(WS_CAPTION)))
+            user32.SetWindowPos(win, nil, 0, 0, 0, 0, SWP_FLAGS)
+        end
+        if win or tries >= 100 then timer:close() end
+    end))
+end
+
+-- Opens the current file in the system's default app (the browser for HTML, SVG)
+local function preview_in_browser()
+    vim.cmd("silent update")
+    local _, err = vim.ui.open(vim.api.nvim_buf_get_name(0))
+    if err then vim.notify("Preview: " .. err, vim.log.levels.ERROR) end
+end
+
+-- What :Preview does, by filetype
+local previewers = {
+    -- Opens or closes the rendered side window
+    markdown = function() vim.cmd("RenderMarkdown preview") end,
+
+    -- Compiles on every save and shows the PDF; \\ll stops compiling
+    tex = function()
+        for _, program in ipairs({ "latexmk", "perl", vim.fn.has("win32") == 1 and "SumatraPDF" or "zathura" }) do
+            if vim.fn.executable(program) == 0 then
+                vim.notify("Preview: " .. program .. " not found (dotfiles setup installs it)", vim.log.levels.ERROR)
+                return
+            end
+        end
+        if vim.fn.eval("b:vimtex.compiler.is_running()") == 1 then
+            vim.cmd("VimtexView")
+        else
+            vim.cmd("silent update")
+            vim.cmd("VimtexCompile") -- opens the PDF once it's built
+        end
+    end,
+
+    html = preview_in_browser,
+    svg  = preview_in_browser,
+}
+
+-- Previews the current file
+local function preview()
+    local open = previewers[vim.bo.filetype]
+    if open then
+        open()
+    else
+        local ft = vim.bo.filetype ~= "" and vim.bo.filetype or "this"
+        vim.notify("Preview: no preview for " .. ft .. " files", vim.log.levels.WARN)
+    end
+end
+
 -- ─── Augroups ───────────────────────────────────────────────────────────────
 local function make_augroup(name)
     return vim.api.nvim_create_augroup(name, { clear = true })
@@ -468,6 +598,30 @@ autocmd("FileType", {
         pcall(vim.keymap.del, "n", "gf", { buffer = true })
     end,
 })
+
+if vim.fn.has("win32") == 1 then
+    -- latexmk needs Perl; Git for Windows has one, but off PATH. Appended inside
+    -- Neovim only, and last, so Git's other tools don't replace anything
+    autocmd("FileType", {
+        group    = make_augroup("tex_perl"),
+        pattern  = "tex",
+        callback = function()
+            if vim.fn.executable("perl") == 1 then return end
+            local git_root = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(vim.fn.exepath("git"))))
+            local bin      = git_root .. "/usr/bin"
+            if vim.fn.executable(bin .. "/perl.exe") == 1 then
+                vim.env.PATH = vim.env.PATH .. ";" .. bin:gsub("/", "\\")
+            end
+        end,
+    })
+
+    -- Shows the LaTeX preview without a title bar
+    autocmd("User", {
+        group    = make_augroup("pdf_title_bar"),
+        pattern  = "VimtexEventView",
+        callback = function() hide_pdf_title_bar(vim.fn.eval("b:vimtex.compiler.get_file('pdf')")) end,
+    })
+end
 
 -- Opens all folds when a buffer is read
 autocmd("BufReadPost", {
@@ -637,6 +791,8 @@ cmd("ShellConfig", function()
     vim.cmd("tab drop " .. vim.fn.fnameescape(vim.fn.expand(file)))
 end, {})
 vim.cmd("cnoreabbrev shellrc ShellConfig")
+-- Previews the current file: markdown, LaTeX, HTML, SVG
+cmd("Preview", preview, {})
 -- Browses open tabs with fzf
 cmd("Tabs", function() select_tab() end, {})
 

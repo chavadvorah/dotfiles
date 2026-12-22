@@ -366,6 +366,52 @@ release = { asset = 'glow_.*_Linux_x86_64\.tar\.gz$' }
 build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.Version={version} -X main.CommitSHA={commit}" -o {dest}/glow{exe} .'] }
 pkg = { pacman = "glow", apt = "glow" }
 
+# ─── LaTeX (Neovim's :Preview; latexmk uses Git for Windows' Perl) ──────────
+
+[[program]]
+id = "latex"
+name = "LaTeX (MiKTeX / TeX Live)"
+group = "LaTeX"
+optional = true
+command = "pdflatex"
+version_pattern = '\((?:MiKTeX|TeX Live) ([\d.]+)'
+[program.windows]
+# (auto-install: missing LaTeX packages download without a prompt)
+pkg = { winget = "MiKTeX.MiKTeX", winget_override = "--unattended --auto-install=yes" }
+pkg_bin = ["%LOCALAPPDATA%/Programs/MiKTeX/miktex/bin/x64", "%ProgramFiles%/MiKTeX/miktex/bin/x64"]
+[program.linux]
+pkg = { pacman = "texlive-latexextra", apt = "texlive-latex-extra" }
+
+[[program]]
+id = "latexmk"            # (MiKTeX includes it)
+name = "latexmk"
+group = "LaTeX"
+optional = true
+command = "latexmk"
+version_pattern = 'Version ([\d.]+)'
+[program.linux]
+pkg = { pacman = "texlive-binextra", apt = "latexmk" }
+
+[[program]]
+id = "sumatrapdf"
+name = "SumatraPDF (PDF viewer)"
+group = "LaTeX"
+optional = true
+command = "SumatraPDF"
+version_from = "install"   # no version flag: any run opens a window
+[program.windows]
+pkg = { winget = "SumatraPDF.SumatraPDF" }
+pkg_bin = ["%LOCALAPPDATA%/SumatraPDF", "%ProgramFiles%/SumatraPDF"]
+
+[[program]]
+id = "zathura"
+name = "zathura (PDF viewer)"
+group = "LaTeX"
+optional = true
+command = "zathura"
+[program.linux]
+pkg = { pacman = "zathura-pdf-mupdf", apt = "zathura" }
+
 # ─── Unix tools (Windows) ───────────────────────────────────────────────────
 
 [[program]]
