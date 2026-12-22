@@ -47,6 +47,38 @@ require("lazy").setup({
         end,
     },
 
+    -- Draws the statusline: mode, table mode, git branch, file, LSP counts
+    {
+        "nvim-lualine/lualine.nvim",
+        dependencies = { "ryanoasis/vim-devicons" },
+        opts = {
+            options = {
+                theme                = "auto", -- follows the colorscheme
+                section_separators   = "",
+                component_separators = "|",
+            },
+            sections = {
+                lualine_a = {
+                    "mode",
+                    {
+                        function() return "TABLE MODE" end,
+                        cond = function() return vim.fn["tablemode#IsActive"]() == 1 end,
+                    },
+                },
+                lualine_b = { "branch" },
+                lualine_c = { { "filename", path = 1 } }, -- path relative to the working directory
+                lualine_x = { "diagnostics", "filetype" },
+                lualine_y = { "progress" },
+                lualine_z = { "location" },
+            },
+            inactive_sections = {
+                lualine_c = { { "filename", path = 1 } },
+                lualine_x = { "location" },
+            },
+            extensions = { "nerdtree" },
+        },
+    },
+
     -- Enables the vifm file browser inside nvim
     { "vifm/vifm.vim" },
 
@@ -652,6 +684,7 @@ do
             for _, k in ipairs(keys) do
                 vim.keymap.set(k[1], k[2], k[3], { buffer = true, silent = true })
             end
+            require("lualine").refresh()
         end,
     })
     autocmd("User", {
@@ -665,6 +698,7 @@ do
             for _, k in ipairs(keys) do
                 pcall(vim.keymap.del, k[1], k[2], { buffer = true })
             end
+            require("lualine").refresh()
         end,
     })
 end
@@ -760,9 +794,8 @@ vim.opt.termguicolors = true -- enables 24-bit colors in terminal
 vim.opt.splitright    = true -- :vsplit opens to the right
 vim.opt.splitbelow    = true -- :split opens below
 vim.opt.scrolloff     = 4    -- vertical scroll margin (lines to keep visible)
-vim.opt.laststatus    = 2    -- always show statusline
--- Add lualine.nvim for a richer statusline with LSP diagnostic counts
-vim.opt.statusline    = "%<%f %h%m%r%=%-14.(%l,%c%V%) %P"
+vim.opt.laststatus    = 2    -- always show statusline (drawn by lualine)
+vim.opt.showmode      = false -- lualine shows the mode
 
 -- Search / Navigation
 vim.opt.ignorecase    = true
