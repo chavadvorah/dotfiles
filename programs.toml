@@ -37,6 +37,8 @@
 #            is on PATH (winget, Chocolatey, a file in ~/.local/bin) is removed
 #            once the new one works; these ids help find which package it is.
 #
+#   pkg_needs  program ids the package install needs too
+#
 # Release options: bin (see below), file = regex for the program inside the
 # archive when it isn't named like `command` (renamed to it), needs = program
 # ids it needs first.
@@ -366,7 +368,7 @@ release = { asset = 'glow_.*_Linux_x86_64\.tar\.gz$' }
 build = { needs = ["go"], steps = ['go build -ldflags "-s -w -X main.Version={version} -X main.CommitSHA={commit}" -o {dest}/glow{exe} .'] }
 pkg = { pacman = "glow", apt = "glow" }
 
-# ─── LaTeX (Neovim's :Preview; latexmk uses Git for Windows' Perl) ──────────
+# ─── LaTeX (Neovim's :Preview) ──────────────────────────────────────────────
 
 [[program]]
 id = "latex"
@@ -378,6 +380,7 @@ version_pattern = '\((?:MiKTeX|TeX Live) ([\d.]+)'
 [program.windows]
 # (auto-install: missing LaTeX packages download without a prompt)
 pkg = { winget = "MiKTeX.MiKTeX", winget_override = "--unattended --auto-install=yes" }
+pkg_needs = ["perl"]
 pkg_bin = ["%LOCALAPPDATA%/Programs/MiKTeX/miktex/bin/x64", "%ProgramFiles%/MiKTeX/miktex/bin/x64"]
 [program.linux]
 pkg = { pacman = "texlive-latexextra", apt = "texlive-latex-extra" }
@@ -546,6 +549,21 @@ pkg_bin = ["%LOCALAPPDATA%/Programs/Python/Python313", "%ProgramFiles%/Python313
 [program.linux]
 command = "python3"
 pkg = { pacman = "python", apt = "python3-venv" }  # (venv: the binary's build needs it)
+
+[[program]]
+id = "perl"
+name = "Perl (latexmk needs it)"
+group = "Languages"
+optional = true
+command = "perl"
+version_from = "install"   # its tags (SP_54232_64bit) don't compare with 5.42.3
+repo = "StrawberryPerl/Perl-Dist-Strawberry"
+tag = '^SP_\d+_64bit$'
+[program.windows]
+# (portable: the MSI also puts its own gcc and make on the system PATH)
+release = { asset = 'strawberry-perl-.*-64bit-portable\.zip$', bin = "perl/bin" }
+[program.linux]
+pkg = { pacman = "perl", apt = "perl" }
 
 [[program]]
 id = "uv"

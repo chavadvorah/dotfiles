@@ -182,6 +182,8 @@ def method_needs(spec: dict) -> dict:
         needs["via"] = [inst.VIA_HOST[t] for t in spec["via"] if t in inst.VIA_HOST]
     if inst.pkg_manager(spec) == "aur":
         needs["pkg"] = ["yay"]
+    elif spec.get("pkg_needs"):
+        needs["pkg"] = spec["pkg_needs"]
     return needs
 
 

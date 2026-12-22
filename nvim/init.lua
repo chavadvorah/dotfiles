@@ -600,21 +600,6 @@ autocmd("FileType", {
 })
 
 if vim.fn.has("win32") == 1 then
-    -- latexmk needs Perl; Git for Windows has one, but off PATH. Appended inside
-    -- Neovim only, and last, so Git's other tools don't replace anything
-    autocmd("FileType", {
-        group    = make_augroup("tex_perl"),
-        pattern  = "tex",
-        callback = function()
-            if vim.fn.executable("perl") == 1 then return end
-            local git_root = vim.fs.dirname(vim.fs.dirname(vim.fs.normalize(vim.fn.exepath("git"))))
-            local bin      = git_root .. "/usr/bin"
-            if vim.fn.executable(bin .. "/perl.exe") == 1 then
-                vim.env.PATH = vim.env.PATH .. ";" .. bin:gsub("/", "\\")
-            end
-        end,
-    })
-
     -- Shows the LaTeX preview without a title bar
     autocmd("User", {
         group    = make_augroup("pdf_title_bar"),
