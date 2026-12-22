@@ -50,6 +50,16 @@ require("lazy").setup({
     -- Enables the vifm file browser inside nvim
     { "vifm/vifm.vim" },
 
+    -- Provides a file tree sidebar (<leader>e), with file-type icons
+    {
+        "preservim/nerdtree",
+        dependencies = { "ryanoasis/vim-devicons" },
+        init = function()
+            -- Enter opens files like 'tab drop': in their tab if open, else a new one
+            vim.g.NERDTreeCustomOpenArgs = { file = { reuse = "all", where = "t", keepopen = 1 }, dir = vim.empty_dict() }
+        end,
+    },
+
     -- Renders markdown in a side window (:Preview); the file itself stays plain
     {
         "MeanderingProgrammer/render-markdown.nvim",
@@ -373,6 +383,17 @@ local function select_tab()
             if n then vim.cmd("tabnext " .. n) end
         end,
     })
+end
+
+-- Toggles the file tree; opens it with the current file highlighted
+local function toggle_tree()
+    if vim.fn.eval("g:NERDTree.IsOpen()") == 1 then
+        vim.cmd("NERDTreeClose")
+    elseif vim.bo.buftype == "" and vim.fn.filereadable(vim.api.nvim_buf_get_name(0)) == 1 then
+        vim.cmd("NERDTreeFind")
+    else
+        vim.cmd("NERDTree")
+    end
 end
 
 -- Browses the yanky yank ring with fzf and pastes the selected entry
@@ -848,6 +869,8 @@ map("n", "<leader>ww", ":w<CR>", s)
 -- Opens <cfile> using the 'tab drop' jump style
 map("n", "gf", function() tab_drop_cmd("gF") end, s)
 map("n", "gF", function() tab_drop_cmd("gF") end, s)
+-- Toggles the file tree
+map("n", "<leader>e", toggle_tree, s)
 
 -- ── Normal: Search / Replace ──────────────────────────────────────────────
 -- Searches for the word under the cursor with Ripgrep/fzf
