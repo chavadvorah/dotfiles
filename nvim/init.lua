@@ -70,6 +70,10 @@ require("lazy").setup({
         },
     },
 
+    -- Aligns table columns while typing | (<leader>tm toggles it, off at start);
+    -- while on, <leader>tr realigns the table; :TableModeRealign works any time
+    { "dhruvasagar/vim-table-mode" },
+
     -- ── LaTeX ─────────────────────────────────────────────────────────────
     -- Provides compiling (latexmk), PDF preview (:Preview), motions, completion.
     -- Loads itself by filetype; lazy-loading it breaks PDF-to-source jumps
@@ -626,6 +630,29 @@ if vim.fn.has("win32") == 1 then
         group    = make_augroup("pdf_title_bar"),
         pattern  = "VimtexEventView",
         callback = function() hide_pdf_title_bar(vim.fn.eval("b:vimtex.compiler.get_file('pdf')")) end,
+    })
+end
+
+-- Turns line wrapping off while table mode is on: wrapped rows look misaligned
+do
+    local grp = make_augroup("table_mode_wrap")
+    autocmd("User", {
+        group    = grp,
+        pattern  = "TableModeEnabled",
+        callback = function()
+            vim.w.wrap_before_tables = vim.wo.wrap
+            vim.opt_local.wrap = false
+        end,
+    })
+    autocmd("User", {
+        group    = grp,
+        pattern  = "TableModeDisabled",
+        callback = function()
+            if vim.w.wrap_before_tables ~= nil then
+                vim.opt_local.wrap = vim.w.wrap_before_tables
+                vim.w.wrap_before_tables = nil
+            end
+        end,
     })
 end
 
