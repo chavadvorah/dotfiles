@@ -50,33 +50,55 @@ require("lazy").setup({
     -- Draws the statusline: mode, table mode, git branch, file, LSP counts
     {
         "nvim-lualine/lualine.nvim",
-        dependencies = { "ryanoasis/vim-devicons" },
-        opts = {
-            options = {
-                theme                = "auto", -- follows the colorscheme
-                section_separators   = "",
-                component_separators = "|",
-            },
-            sections = {
-                lualine_a = {
-                    "mode",
-                    {
-                        function() return "TABLE MODE" end,
-                        cond = function() return vim.fn["tablemode#IsActive"]() == 1 end,
+        dependencies = { "ryanoasis/vim-devicons", "catppuccin" },
+        config = function()
+            -- Only the mode (and TABLE MODE) is a bright block; the rest is one grey bar
+            local c = require("catppuccin.palettes").get_palette("macchiato")
+            local function mode_colors(accent)
+                local dim, text = { fg = c.subtext0, bg = c.surface0 }, { fg = c.text, bg = c.surface0 }
+                return {
+                    a = { fg = c.mantle, bg = accent, gui = "bold" },
+                    b = dim, c = text, x = dim, y = dim, z = text,
+                }
+            end
+            local unfocused = { fg = c.overlay1, bg = c.mantle }
+
+            require("lualine").setup({
+                options = {
+                    theme = {
+                        normal   = mode_colors(c.blue),
+                        insert   = mode_colors(c.green),
+                        visual   = mode_colors(c.mauve),
+                        replace  = mode_colors(c.red),
+                        command  = mode_colors(c.peach),
+                        terminal = mode_colors(c.green),
+                        inactive = { a = unfocused, b = unfocused, c = unfocused },
                     },
+                    section_separators   = "",
+                    component_separators = "",
                 },
-                lualine_b = { "branch" },
-                lualine_c = { { "filename", path = 1 } }, -- path relative to the working directory
-                lualine_x = { "diagnostics", "filetype" },
-                lualine_y = { "progress" },
-                lualine_z = { "location" },
-            },
-            inactive_sections = {
-                lualine_c = { { "filename", path = 1 } },
-                lualine_x = { "location" },
-            },
-            extensions = { "nerdtree" },
-        },
+                sections = {
+                    lualine_a = {
+                        "mode",
+                        {
+                            function() return "TABLE MODE" end,
+                            cond  = function() return vim.fn["tablemode#IsActive"]() == 1 end,
+                            color = { fg = c.mantle, bg = c.peach, gui = "bold" },
+                        },
+                    },
+                    lualine_b = { "branch" },
+                    lualine_c = { { "filename", path = 1 } }, -- path relative to the working directory
+                    lualine_x = { "diagnostics", "filetype" },
+                    lualine_y = { "progress" },
+                    lualine_z = { "location" },
+                },
+                inactive_sections = {
+                    lualine_c = { { "filename", path = 1 } },
+                    lualine_x = { "location" },
+                },
+                extensions = { "nerdtree" },
+            })
+        end,
     },
 
     -- Enables the vifm file browser inside nvim
