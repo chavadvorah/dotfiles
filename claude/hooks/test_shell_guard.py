@@ -39,6 +39,31 @@ BLOCK = [
     "perl -e 'print 1;\nprint 2'",
 ]
 
+WAITS_ALLOW = [  # foreground
+    "sleep 5 && curl localhost:8080",
+    "sleep 29",
+    "Start-Sleep -Milliseconds 500",
+    "Start-Sleep 10; Get-Process",
+    'git commit -m "drop sleep 60 from the loop"',
+    "for f in *.log; do grep -c ERROR $f; done",
+    "grep -n sleep run.sh",
+    "bash scripts/stoptest.sh",
+]
+
+WAITS_BLOCK = [  # foreground
+    "sleep 118; tail -20 run.log",
+    "sleep 2m",
+    "cd x && sleep 30",
+    "Start-Sleep -Seconds 90",
+    "Start-Sleep 45",
+    "Start-Sleep -Milliseconds 60000",
+    "timeout /t 60",
+    "until grep -q Done run.log; do sleep 1; done",
+    "while ! test -f out.txt; do sleep 5; done; cat out.txt",
+    "for i in $(seq 1 50); do tail -1 log; sleep 2; done",
+    "while (-not (Test-Path out.txt)) { Start-Sleep 1 }",
+]
+
 TIMEOUTS = [  # (tool_input extras, should block)
     ({"timeout": 600000}, True),
     ({"timeout": 600000, "run_in_background": True}, False),
@@ -68,6 +93,27 @@ for c in BLOCK:
         print("NOT BLOCKED:", repr(c))
     else:
         print("blocked:", repr(c[:50]), "->", err)
+for c in WAITS_ALLOW:
+    code, _, err = run({"command": c})
+    if code != 0:
+        fails += 1
+        print("WRONGLY BLOCKED:", repr(c), err)
+for c in WAITS_BLOCK:
+    code, _, err = run({"command": c})
+    if code != 2:
+        fails += 1
+        print("NOT BLOCKED:", repr(c))
+    else:
+        print("blocked:", repr(c[:50]), "->", err[:60])
+    code, _, _ = run({"command": c, "run_in_background": True})
+    if code != 0:
+        fails += 1
+        print("BLOCKED IN BACKGROUND:", repr(c))
+# a loop that sleeps inside a quoted heredoc is script content, not a wait
+code, _, err = run({"command": "cat <<'EOF' > w.sh\nwhile :; do sleep 60; done\nEOF"})
+if code != 0:
+    fails += 1
+    print("WRONGLY BLOCKED: heredoc body", err)
 for extra, should in TIMEOUTS:
     code, _, err = run({"command": "make test", **extra})
     if (code == 2) != should:
