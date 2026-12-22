@@ -52,7 +52,7 @@ require("lazy").setup({
         "nvim-lualine/lualine.nvim",
         dependencies = { "ryanoasis/vim-devicons", "catppuccin" },
         config = function()
-            -- Only the mode (and TABLE MODE) is a bright block; the rest is one grey bar
+            -- Only the mode is a bright block, in magentas and blues; the rest is one slate bar
             local c = require("catppuccin.palettes").get_palette("macchiato")
             local function mode_colors(accent)
                 local dim, text = { fg = c.subtext0, bg = c.surface0 }, { fg = c.text, bg = c.surface0 }
@@ -66,12 +66,12 @@ require("lazy").setup({
             require("lualine").setup({
                 options = {
                     theme = {
-                        normal   = mode_colors(c.blue),
-                        insert   = mode_colors(c.green),
-                        visual   = mode_colors(c.mauve),
+                        normal   = mode_colors(c.mauve),
+                        insert   = mode_colors(c.pink),
+                        visual   = mode_colors(c.blue),
                         replace  = mode_colors(c.red),
-                        command  = mode_colors(c.peach),
-                        terminal = mode_colors(c.green),
+                        command  = mode_colors(c.sapphire),
+                        terminal = mode_colors(c.pink),
                         inactive = { a = unfocused, b = unfocused, c = unfocused },
                     },
                     section_separators   = "",
@@ -83,7 +83,7 @@ require("lazy").setup({
                         {
                             function() return "TABLE MODE" end,
                             cond  = function() return vim.fn["tablemode#IsActive"]() == 1 end,
-                            color = { fg = c.mantle, bg = c.peach, gui = "bold" },
+                            color = { fg = c.pink, bg = c.surface1, gui = "bold" },
                         },
                     },
                     lualine_b = { "branch" },
