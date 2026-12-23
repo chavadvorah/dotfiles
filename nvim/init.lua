@@ -114,13 +114,14 @@ require("lazy").setup({
         end,
     },
 
-    -- Renders markdown in a side window (:Preview); the file itself stays plain
+    -- Renders markdown inside the editable file; files open plain, :Preview toggles it.
+    -- The cursor line shows raw markdown
     {
         "MeanderingProgrammer/render-markdown.nvim",
         ft   = { "markdown" },
         opts = {
-            render_modes = false, -- no rendering in normal buffers ...
-            overrides    = { preview = { render_modes = true } }, -- ... only in the preview
+            enabled      = false, -- off until :Preview
+            render_modes = true,  -- in every mode, insert included
         },
     },
 
@@ -585,8 +586,8 @@ end
 
 -- What :Preview does, by filetype
 local previewers = {
-    -- Opens or closes the rendered side window
-    markdown = function() vim.cmd("RenderMarkdown preview") end,
+    -- Switches the file between plain and rendered; editable either way
+    markdown = function() vim.cmd("RenderMarkdown buf_toggle") end,
 
     -- Compiles on every save and shows the PDF; \\ll stops compiling
     tex = function()
