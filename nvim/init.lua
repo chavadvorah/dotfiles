@@ -1014,5 +1014,6 @@ map("n", "<leader>\\", ":copen<CR>", s)
 map("i", "jj", "<Esc>", s) -- quickly leave insert mode
 map("i", "<C-h>", "<LEFT>", s)
 map("i", "<C-l>", "<RIGHT>", s)
+map("i", "<C-BS>", "<C-g>u<C-w>", s) -- deletes the previous word; undo restores it
 -- <C-Space>, <TAB>, <C-j>, <C-k>, and qq in insert mode are
 -- handled by the nvim-cmp mapping table in the Plugins section above
