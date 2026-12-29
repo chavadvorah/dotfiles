@@ -1015,5 +1015,17 @@ map("i", "jj", "<Esc>", s) -- quickly leave insert mode
 map("i", "<C-h>", "<LEFT>", s)
 map("i", "<C-l>", "<RIGHT>", s)
 map("i", "<C-BS>", "<C-g>u<C-w>", s) -- deletes the previous word; undo restores it
+-- Deletes the next word, from the cursor to the word's end; at the end of a
+-- line in insert mode, joins the next line. Also in the : and / prompts.
+local function delete_next_word()
+    local cmdline = vim.fn.mode():sub(1, 1) == "c"
+    local line = cmdline and vim.fn.getcmdline() or vim.api.nvim_get_current_line()
+    local col = cmdline and vim.fn.getcmdpos() - 1 or vim.api.nvim_win_get_cursor(0)[2]
+    local rest = line:sub(col + 1)
+    if rest == "" and cmdline then return "" end -- <Del> would delete backwards here
+    local word = vim.fn.matchstr(rest, [[^\s*\%(\k\+\|\%(\k\@!\S\)\+\)\|^\s\+]])
+    return (cmdline and "" or "<C-g>u") .. ("<Del>"):rep(math.max(vim.fn.strcharlen(word), 1))
+end
+map({ "i", "c" }, "<C-Del>", delete_next_word, { expr = true, noremap = true, desc = "Delete next word" })
 -- <C-Space>, <TAB>, <C-j>, <C-k>, and qq in insert mode are
 -- handled by the nvim-cmp mapping table in the Plugins section above
