@@ -40,6 +40,9 @@ CASES = [
                                                       entry("assistant", text(100))], 0),
     ("meta user entries don't end the turn", [entry("user", "hi"), entry("assistant", text(400)),
                                               entry("user", "note", isMeta=True)], 2),
+    ("a message sent mid-turn ends the turn's text", [entry("user", "hi"), entry("assistant", text(900)),
+                                                      json.dumps({"type": "queue-operation", "operation": "enqueue", "content": "more"}),
+                                                      entry("assistant", text(100))], 0),
     ("missing transcript", [], 0),
 ]
 

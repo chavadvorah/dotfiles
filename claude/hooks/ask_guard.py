@@ -14,7 +14,10 @@ LIMIT = 300
 
 
 def prompt_text(entry):
-    """The text of a user's own message, or None for tool results and non-user entries."""
+    """The text of a user's own message, or None for tool results and non-user entries. A message sent while Claude
+    works is recorded as a queue operation, not a user entry."""
+    if entry.get("type") == "queue-operation" and entry.get("operation") in ("enqueue", "popAll"):
+        return entry.get("content") if isinstance(entry.get("content"), str) and entry.get("content") else None
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
         return None
     c = (entry.get("message") or {}).get("content")
