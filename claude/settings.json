@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I \"$HOME/.claude/hooks/notify.py\"",
+            "command": "python -I \"$HOME/.claude/hooks/ask_guard.py\"",
             "timeout": 15
           }
         ]
