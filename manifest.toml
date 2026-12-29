@@ -29,6 +29,11 @@ repo    = "oh-my-posh/moonlight_custom-catppuccin.omp.json"   # prompt theme the
 windows = "{HOME}/.config/oh-my-posh/moonlight_custom-catppuccin.omp.json"
 linux   = "{XDG_CONFIG_HOME}/oh-my-posh/moonlight_custom-catppuccin.omp.json"
 
+# ─── cmd (Clink) ────────────────────────────────────────────────────────────
+[[file]]
+repo    = "clink/path.lua"                     # reloads PATH when cmd starts
+windows = "{LOCALAPPDATA}/clink/path.lua"
+
 # ─── Neovim ─────────────────────────────────────────────────────────────────
 [[file]]
 repo    = "nvim/init.lua"
