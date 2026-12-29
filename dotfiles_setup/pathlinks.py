@@ -2,9 +2,9 @@
 
 Explorer drops the whole user PATH once it and the system PATH together pass
 about 4095 characters (variables expanded). Tools in long folders are therefore
-listed through a junction in ~/.path:
+listed through a junction in ~/.local/opt:
 
-    ~/.path/llvm/bin  ->  ...\\Programs\\dotfiles\\llvm\\clang+llvm-23...\\bin
+    ~/.local/opt/llvm/bin  ->  ...\\Programs\\dotfiles\\llvm\\clang+llvm-23...\\bin
 
 The registry holds the link form. The rest of the setup works with real
 folders: `real` is applied on reading, `short` on writing.
@@ -13,7 +13,7 @@ folders: `real` is applied on reading, `short` on writing.
 import os
 from pathlib import Path
 
-LINKS = Path.home() / ".path"
+LINKS = Path.home() / ".local" / "opt"
 _local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
 # Folders whose subfolders each hold one tool
 TOOL_ROOTS = [_local / "Programs" / "dotfiles", _local / "Microsoft" / "WinGet" / "Packages"]
@@ -37,6 +37,11 @@ def _target(link: Path) -> str | None:
         return os.readlink(link).removeprefix("\\\\?\\").rstrip("\\")
     except OSError:
         return None
+
+
+def _ours(target: str | None) -> bool:
+    """Whether a link target is a tool folder (others may use LINKS too)."""
+    return bool(target) and any(_below(target, root) for root in TOOL_ROOTS)
 
 
 def real(value: str) -> str:
@@ -99,9 +104,11 @@ def _link(link: Path, target: Path) -> bool:
     current = _target(link)
     if current and _key(current) == _key(target):
         return True
+    if current and not _ours(current):
+        return False
     try:
         import _winapi
-        LINKS.mkdir(exist_ok=True)
+        LINKS.mkdir(parents=True, exist_ok=True)
         if current:
             os.rmdir(link)  # (removes the junction, not the folder behind it)
         _winapi.CreateJunction(str(target), str(link))
@@ -111,12 +118,12 @@ def _link(link: Path, target: Path) -> bool:
 
 
 def remove_unused(value: str) -> None:
-    """Deletes links no entry of the stored PATH value uses."""
+    """Deletes our links that no entry of the stored PATH value uses."""
     used = {parts[0].lower() for e in value.split(";") if (parts := _below(e, LINKS))}
     if not LINKS.is_dir():
         return
     for link in LINKS.iterdir():
-        if link.name.lower() not in used and _target(link):
+        if link.name.lower() not in used and _ours(_target(link)):
             try:
                 os.rmdir(link)
             except OSError:
@@ -126,4 +133,5 @@ def remove_unused(value: str) -> None:
 def drop_dead(value: str) -> str:
     """Without link entries whose folder is gone (an uninstalled tool)."""
     return ";".join(e for e in value.split(";")
-                    if _below(e, LINKS) is None or os.path.isdir(os.path.expandvars(e)))
+                    if not (parts := _below(e, LINKS)) or not _ours(_target(LINKS / parts[0]))
+                    or os.path.isdir(os.path.expandvars(e)))

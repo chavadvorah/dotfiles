@@ -129,8 +129,8 @@ plugins (below) and, on Windows, system settings (long paths, Explorer, Develope
   that tool when it's missing.
 - Programs go in `%LOCALAPPDATA%\Programs\dotfiles` (Windows, added to your
   user PATH) or `~/.local/opt/dotfiles` (Linux, linked into `~/.local/bin`).
-- Windows: tool folders are on the user PATH through links in `~\.path`
-  (`.path\llvm\bin`), which `install prog` maintains. Explorer drops the whole
+- Windows: tool folders are on the user PATH through links in `~\.local\opt`
+  (`.local\opt\llvm\bin`), which `install prog` maintains. Explorer drops the whole
   user PATH when it and the system PATH together pass about 4095 characters.
 - Windows settings that need admin are collected and run together after
   one admin prompt.
