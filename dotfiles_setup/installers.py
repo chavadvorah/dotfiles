@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import pathlinks
 from .tui import DIM, GREEN, RED, RESET, enable_vt, fit, keep_title
 
 WINDOWS = os.name == "nt"
@@ -247,6 +248,8 @@ class Context:
         self._log = None
         self.admin_failed: list[str] = []    # admin steps that failed
         if WINDOWS:
+            # Real folders, as the stored PATH is read (see pathlinks)
+            os.environ["PATH"] = pathlinks.real(os.environ.get("PATH", ""))
             ps = _windows_ps_module_path()
             if ps:
                 os.environ["PSModulePath"] = ps
@@ -584,12 +587,13 @@ def add_user_path(ctx: Context, folder: str, command: str | None = None) -> None
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             value, kind = winreg.QueryValueEx(key, "Path")
+            value = pathlinks.real(value)
         except FileNotFoundError:
             value, kind = "", winreg.REG_EXPAND_SZ
         parts, rival = path_with(value, folder, command)
         if parts is None:
             return
-        winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts))
+        winreg.SetValueEx(key, "Path", 0, kind, pathlinks.short(";".join(parts)))
     broadcast_environment_change()
     print(f"  added to your PATH{', ahead of ' + rival if rival else ''}: {folder}")
 
@@ -648,7 +652,7 @@ def registry_path() -> tuple[str, str]:
                       (winreg.HKEY_CURRENT_USER, "Environment")):
         try:
             with winreg.OpenKey(root, sub) as key:
-                out.append(winreg.QueryValueEx(key, "Path")[0])
+                out.append(pathlinks.real(winreg.QueryValueEx(key, "Path")[0]))
         except OSError:
             out.append("")
     return out[0], out[1]
@@ -828,12 +832,13 @@ def demote_folder(ctx: Context, folder: Path) -> None:
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             value, kind = winreg.QueryValueEx(key, "Path")
+            value = pathlinks.real(value)
         except FileNotFoundError:
             value, kind = "", winreg.REG_EXPAND_SZ
         parts = [p for p in value.split(";") if p]
         if not (parts and _same_folder(parts[-1], f)):
             parts = [p for p in parts if not _same_folder(p, f)] + [f]
-            winreg.SetValueEx(key, "Path", 0, kind, ";".join(parts))
+            winreg.SetValueEx(key, "Path", 0, kind, pathlinks.short(";".join(parts)))
             broadcast_environment_change()
             print(f"  moved to the end of your PATH: {f}")
     if any(_same_folder(p, f) for p in machine_path_entries()):
@@ -871,7 +876,7 @@ def refresh_path_from_registry() -> None:
                       (winreg.HKEY_CURRENT_USER, "Environment")):
         try:
             with winreg.OpenKey(root, sub) as key:
-                parts.append(os.path.expandvars(winreg.QueryValueEx(key, "Path")[0]))
+                parts.append(os.path.expandvars(pathlinks.real(winreg.QueryValueEx(key, "Path")[0])))
         except FileNotFoundError:
             pass
     current = os.environ.get("PATH", "")
@@ -1215,6 +1220,7 @@ def prune_user_path(ctx: Context) -> None:
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             value, kind = winreg.QueryValueEx(key, "Path")
+            value = pathlinks.real(value)
         except FileNotFoundError:
             return
         parts = [p for p in value.split(";") if p]
@@ -1222,11 +1228,32 @@ def prune_user_path(ctx: Context) -> None:
                                          and not os.path.exists(os.path.expandvars(p)))]
         if len(keep) == len(parts):
             return
-        winreg.SetValueEx(key, "Path", 0, kind, ";".join(keep))
+        winreg.SetValueEx(key, "Path", 0, kind, pathlinks.short(";".join(keep)))
     broadcast_environment_change()
     for p in parts:
         if p not in keep:
             print(f"  removed from your PATH (folder is gone): {p}")
+
+
+def shorten_user_path(ctx: Context) -> None:
+    """Stores the user PATH in its short form (see pathlinks), covering
+    entries package managers added themselves."""
+    if not WINDOWS or ctx.test_mode:
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return
+        new = pathlinks.short(pathlinks.drop_dead(value))
+        if new != value:
+            winreg.SetValueEx(key, "Path", 0, kind, new)
+    pathlinks.remove_unused(new)
+    if new != value:
+        broadcast_environment_change()
+        print(f"  shortened your PATH: {len(value)} -> {len(new)} characters")
 
 
 def machine_path_entries() -> list[str]:
@@ -1724,6 +1751,7 @@ def remove_user_path(ctx: Context, under: Path, missing_only: bool = False) -> N
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             value, kind = winreg.QueryValueEx(key, "Path")
+            value = pathlinks.real(value)
         except FileNotFoundError:
             return
         parts = [p for p in value.split(";") if p]
@@ -1735,7 +1763,7 @@ def remove_user_path(ctx: Context, under: Path, missing_only: bool = False) -> N
         keep = [p for p in parts if not inside(p)]
         if len(keep) == len(parts):
             return
-        winreg.SetValueEx(key, "Path", 0, kind, ";".join(keep))
+        winreg.SetValueEx(key, "Path", 0, kind, pathlinks.short(";".join(keep)))
     broadcast_environment_change()
     for p in parts:
         if p not in keep:
