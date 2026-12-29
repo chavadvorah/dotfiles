@@ -117,7 +117,8 @@ def go(commands: list[str]) -> list[str]:
 
 def rustup() -> list[str]:
     out = []
-    for line in _run(["rustup", "check"]).splitlines():
+    # (exit code 100 means updates are available)
+    for line in _run(["rustup", "check"], ok=(0, 100)).splitlines():
         if "update available" in line.lower():
             versions = re.findall(r"\d+\.\d+\.\d+", line)
             name = line.split(" - ")[0].strip()
