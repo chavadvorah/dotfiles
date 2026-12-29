@@ -847,6 +847,7 @@ def run_items(ctx: Context, items: list[Item], title: str, assume_yes: bool, lis
     admin_ok = not cancelled and inst.run_admin_batch(ctx)
     if admin_ok or ctx.admin_failed:
         inst.prune_user_path(ctx)
+    inst.shorten_user_path(ctx)
     # A new copy only counts once it's the one a new terminal runs
     results = [(i, i.verify(ctx) or outcome if outcome == "done" and i.verify else outcome)
                for i, outcome in results]
