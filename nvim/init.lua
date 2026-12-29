@@ -1026,6 +1026,9 @@ local function delete_next_word()
     local word = vim.fn.matchstr(rest, [[^\s*\%(\k\+\|\%(\k\@!\S\)\+\)\|^\s\+]])
     return (cmdline and "" or "<C-g>u") .. ("<Del>"):rep(math.max(vim.fn.strcharlen(word), 1))
 end
-map({ "i", "c" }, "<C-Del>", delete_next_word, { expr = true, noremap = true, desc = "Delete next word" })
+-- Windows Terminal sends Alt+D for Ctrl+Delete (Claude Code only knows Alt+D)
+for _, key in ipairs({ "<C-Del>", "<M-d>" }) do
+    map({ "i", "c" }, key, delete_next_word, { expr = true, noremap = true, desc = "Delete next word" })
+end
 -- <C-Space>, <TAB>, <C-j>, <C-k>, and qq in insert mode are
 -- handled by the nvim-cmp mapping table in the Plugins section above

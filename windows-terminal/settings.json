@@ -1,7 +1,18 @@
 {
     "$help": "https://aka.ms/terminal-documentation",
     "$schema": "https://aka.ms/terminal-profiles-schema",
-    "actions": [],
+    "actions":
+    [
+        {
+            "command":
+            {
+                "action": "sendInput",
+                "input": "\u001bd"
+            },
+            "id": "User.deleteNextWord",
+            "name": "Delete next word (sends Alt+D)"
+        }
+    ],
     "copyFormatting": "none",
     "copyOnSelect": false,
     "defaultProfile": "{7b3a4c2e-9d1f-4e6b-8a5c-2f0e1d3c4b5a}",
@@ -10,6 +21,10 @@
         {
             "id": "User.sendInput.817164EE",
             "keys": "ctrl+backspace"
+        },
+        {
+            "id": "User.deleteNextWord",
+            "keys": "ctrl+delete"
         },
         {
             "id": "Terminal.CopyToClipboard",
