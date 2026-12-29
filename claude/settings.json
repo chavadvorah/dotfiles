@@ -50,7 +50,8 @@
     "claude-mem@thedotmack": true,
     "lua-lsp@claude-plugins-official": true,
     "greptile@claude-plugins-official": true,
-    "csharp-lsp@claude-plugins-official": true
+    "csharp-lsp@claude-plugins-official": true,
+    "cc-plugin-plan@builtin": false
   },
   "viewMode": "verbose",
   "alwaysThinkingEnabled": true,

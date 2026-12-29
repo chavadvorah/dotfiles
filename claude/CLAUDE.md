@@ -25,4 +25,6 @@
   - Scripts and tools give live feedback about what they're doing (e.g. "Checking Neovim …" replaced by "Neovim 0.11.4 found ✓"). Verbose logging is fine as long as every word is useful.
   - The same applies to your replies to me: lead with the answer or result, keep only what I need (findings, decisions, caveats that matter), and drop preamble, restating my request, recaps of the obvious, and reflexive closing offers.
   - When I correct an action, don't concede or explain what you got wrong; say the next step in a few words ("I'll investigate that now.") and redirect the work.
+- Plans: make them detailed, in whatever length and format the content needs, with pass/fail criteria for the work. If I didn't say where to save the plan, ask me explicitly with AskUserQuestion. Put the main points in the reply even if the plan is also in a file.
+  - A plan or status overview of work already underway doesn't pause it: keep working. Wait for my go-ahead only when the plan is for new work I haven't approved.
 - When I'm brainstorming, questioning a design or discussing implementation ideas, stay in the discussion. Mention a pending step (a test to run, the next task) once when it first becomes relevant; after that don't end each reply by asking to run it. Wait until I say to proceed.
