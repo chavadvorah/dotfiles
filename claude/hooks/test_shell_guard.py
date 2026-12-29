@@ -4,6 +4,7 @@ Prints each blocked case and its reason; ends with FAILURES: 0 when all pass."""
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HOOK = str(Path(__file__).with_name("shell_guard.py"))
@@ -64,6 +65,66 @@ WAITS_BLOCK = [  # foreground
     "while (-not (Test-Path out.txt)) { Start-Sleep 1 }",
 ]
 
+# In-place rewrites that truncate a file the code read.
+INCIDENT = (  # 2026-12-26: the invalid newline= raised after open() had emptied the file
+    'p = "C:/proj/mod.py"\ns = open(p).read()\ns = s.replace("a", "b")\n'
+    'open(p, "w", encoding="utf-8", newline="\\\\n").write(s)\n'
+)
+REWRITE_BLOCK = [
+    "python - <<'EOF'\n" + INCIDENT + "EOF",
+    "cat > fix.py <<'EOF'\n" + INCIDENT + "EOF\npython fix.py",
+    "python <<'EOF'\nfrom pathlib import Path\np = Path('a.txt')\nt = p.read_text()\np.write_text(t.upper())\nEOF",
+    "python <<'EOF'\nimport sys\nwith open(sys.argv[1], encoding='utf-8') as f:\n    s = f.read()\n"
+    "with open(sys.argv[1], mode='w') as f:\n    f.write(s)\nEOF",
+    "python <<'EOF'\nfrom pathlib import Path\nb = Path('x.bin').read_bytes()\nPath('x.bin').write_bytes(b[4:])\nEOF",
+    "python <<'EOF'\nfrom pathlib import Path\nfor p in Path('.').glob('*.cs'):\n"
+    "    s = p.read_text()\n    with p.open('w') as f:\n        f.write(s)\nEOF",
+    "python -c \"s=open('f.txt').read(); open('f.txt','w').write(s.strip())\"",
+    "$s = Get-Content -Raw C:/x/f.txt\n$s -replace 'a','b' | Set-Content C:/x/f.txt",
+    "(Get-Content f.txt) -replace 'a','b' | Set-Content -Path f.txt -Encoding utf8",
+    "$t = [IO.File]::ReadAllText($p); $t.Replace('a','b') | Out-File $p",
+    "$t = gc $p -Raw; [IO.File]::WriteAllText($p, $t.Trim())",
+    "sed 's/a/b/' config.ini > config.ini",
+    "sort names.txt | uniq | tee names.txt",
+    "bash <<'EOF'\njq '.a = 1' cfg.json > cfg.json\nEOF",
+]
+REWRITE_ALLOW = [
+    # temp file in the same folder, then an atomic replace
+    "python - <<'EOF'\nimport os\np = 'mod.py'\ns = open(p).read()\ntmp = p + '.tmp'\n"
+    "with open(tmp, 'w', encoding='utf-8', newline='\\n') as f:\n    f.write(s)\nos.replace(tmp, p)\nEOF",
+    "python <<'EOF'\nfrom pathlib import Path\np = Path('a.txt')\nt = p.with_suffix('.tmp')\n"
+    "t.write_text(p.read_text().upper())\nt.replace(p)\nEOF",
+    "python - <<'EOF'\nimport os\np = 'mod.py'\ns = open(p).read()\n"
+    "open(p + '.tmp', 'w').write(s)\nos.replace(p + '.tmp', p)\nEOF",
+    # new output that the code doesn't read
+    "python <<'EOF'\nimport json\ndata = json.load(open('in.json'))\nopen('out.json', 'w').write(json.dumps(data))\nEOF",
+    "python <<'EOF'\nopen('log.txt', 'w').write('x')\nprint(open('log.txt').read())\nEOF",
+    "python <<'EOF'\ns = open('a.txt').read()\nopen('a.txt', 'a').write('more')\nEOF",
+    "python <<'EOF'\nwith open('a.txt', 'r+') as f:\n    s = f.read()\nEOF",
+    "python <<'EOF'\nimport tempfile\nt = tempfile.gettempdir() + '/x'\ns = open('/tmp/x.txt').read()\n"
+    "open('/tmp/x.txt', 'w').write(s)\nEOF",
+    "$s = Get-Content -Raw f.txt\n$s -replace 'a','b' | Set-Content f.tmp\nMove-Item -Force f.tmp f.txt",
+    "Get-Content in.txt | Sort-Object | Set-Content out.txt",
+    "Get-Content log.txt | Add-Content all.txt",
+    "cat a.txt; echo done > a.txt",
+    "sort names.txt | tee -a names.txt",
+    "python build.py > build.log 2>&1",
+    "git diff > fix.patch",
+    "cmd 2> err.txt; cat err.txt",
+    "grep -c x f.txt > $null",
+    "echo x > /dev/null",
+    "cat a.txt > /tmp/a.txt",
+    "if (1 -gt 0) { 'x' }",
+    # > inside quotes, comments and arithmetic is not a redirect
+    "# it's done\nsed -i 's#<a>#<b>#' f.txt",
+    "grep -n 'List<int> f' f.cs",
+    'git commit -m "Fix a > b\n\nsort f > f no longer runs"',
+    "n=$(( a > b ? a : b )); echo $n",
+    "cat <<'EOF' > notes.md\nRun `sed s/a/b/ f > f` and it empties f.\nEOF",
+    "cat <<'EOF' > x.cs\nvar ok = a > b && b >= c;\nEOF",
+    "python <<'EOF'\nif len(s) > 0 and n > 0:\n    pass\nEOF",
+]
+
 TIMEOUTS = [  # (tool_input extras, should block)
     ({"timeout": 600000}, True),
     ({"timeout": 600000, "run_in_background": True}, False),
@@ -71,8 +132,10 @@ TIMEOUTS = [  # (tool_input extras, should block)
 ]
 
 
-def run(tool_input, mode="pre", tool="Bash", response=None):
+def run(tool_input, mode="pre", tool="Bash", response=None, cwd=None):
     payload = {"tool_name": tool, "tool_input": tool_input}
+    if cwd:
+        payload["cwd"] = cwd
     if response is not None:
         payload["tool_response"] = response
     r = subprocess.run([sys.executable, HOOK, mode], input=json.dumps(payload).encode(),
@@ -114,6 +177,36 @@ code, _, err = run({"command": "cat <<'EOF' > w.sh\nwhile :; do sleep 60; done\n
 if code != 0:
     fails += 1
     print("WRONGLY BLOCKED: heredoc body", err)
+for c in REWRITE_BLOCK:
+    code, _, err = run({"command": c}, tool="PowerShell")
+    if code != 2:
+        fails += 1
+        print("NOT BLOCKED:", repr(c))
+    else:
+        print("blocked:", repr(c[:50]), "->", err[:90])
+for c in REWRITE_ALLOW:
+    code, _, err = run({"command": c})
+    if code != 0:
+        fails += 1
+        print("WRONGLY BLOCKED:", repr(c), err)
+# scripts in the temp dir that the command runs are read and checked
+with tempfile.TemporaryDirectory() as d:
+    bad, good, ps = Path(d, "fix.py"), Path(d, "ok.py"), Path(d, "fix.ps1")
+    bad.write_text(INCIDENT, encoding="utf-8")
+    good.write_text("s = open('a').read()\nopen('b', 'w').write(s)\n", encoding="utf-8")
+    ps.write_text("$s = Get-Content $f -Raw\n$s.Trim() | Set-Content $f\n", encoding="utf-8")
+    for cmd, should in [
+        (f'python "{bad}"', True),
+        (f"cd {d} && python -X utf8 fix.py --dry", True),
+        ("python fix.py", True),  # relative to cwd
+        (f"python {good}", False),
+        (f"pwsh -NoProfile -File {ps}", True),
+        (f"cat {bad}", False),
+    ]:
+        code, _, err = run({"command": cmd}, cwd=d)
+        if (code == 2) != should:
+            fails += 1
+            print("SCRIPT CHECK WRONG:", repr(cmd), err)
 for extra, should in TIMEOUTS:
     code, _, err = run({"command": "make test", **extra})
     if (code == 2) != should:
