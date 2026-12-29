@@ -79,16 +79,6 @@ windows = "{HOME}/.claude/hooks/test_shell_guard.py"
 linux   = "{HOME}/.claude/hooks/test_shell_guard.py"
 
 [[file]]
-repo    = "claude/hooks/ask_guard.py"          # AskUserQuestion hook: blocks questions after long text, then notifies
-windows = "{HOME}/.claude/hooks/ask_guard.py"
-linux   = "{HOME}/.claude/hooks/ask_guard.py"
-
-[[file]]
-repo    = "claude/hooks/test_ask_guard.py"     # its tests
-windows = "{HOME}/.claude/hooks/test_ask_guard.py"
-linux   = "{HOME}/.claude/hooks/test_ask_guard.py"
-
-[[file]]
 repo    = "claude/hooks/notify.py"             # Stop/question notification hook
 windows = "{HOME}/.claude/hooks/notify.py"
 linux   = "{HOME}/.claude/hooks/notify.py"
