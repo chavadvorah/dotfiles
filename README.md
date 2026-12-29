@@ -331,7 +331,8 @@ none (as in WSL), it installs one into a separate cache folder
   (`-c`, `-e`, `-Command`) and unquoted heredocs (see `CLAUDE.md`); after a
   quoting error it adds a reminder. Tests:
   `python ~/.claude/hooks/test_shell_guard.py` (ends `FAILURES: 0`).
-- `claude/hooks/notify.py`, when Claude finishes or asks a question: a
+- `claude/hooks/notify.py`, when Claude asks a question or finishes with no
+  background task or wake-up pending (one notification per session): a
   silent toast on Windows (`toast.ps1`, skipped while the session's terminal
   is in front), `notify-send` on Linux if installed.
 

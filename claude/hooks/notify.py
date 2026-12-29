@@ -2,6 +2,8 @@
 
 Windows: toast.ps1 (silent, stays until dismissed, skipped when this session's
 terminal is in front). Linux: notify-send, if installed. Always exits 0.
+No "Finished" while background work or a scheduled wake-up will resume the
+session. A new notification replaces the same session's previous one.
 """
 import json
 import os
@@ -11,8 +13,22 @@ import sys
 from pathlib import Path
 
 
+ENDED = {"completed", "failed", "killed", "stopped", "cancelled"}
+
+
+def will_resume(data):
+    """True for a Stop that is a pause: Claude Code will wake the session again."""
+    if data.get("hook_event_name") != "Stop":
+        return False
+    tasks = data.get("background_tasks") or []
+    return bool(data.get("session_crons")) or any(t.get("status") not in ENDED for t in tasks)
+
+
 def main():
     raw = sys.stdin.buffer.read()
+    data = json.loads(raw.decode("utf-8", "replace") or "{}")
+    if will_resume(data):
+        return
     if os.name == "nt":
         script = Path(__file__).with_name("toast.ps1")
         subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -20,7 +36,6 @@ def main():
         return
     if not shutil.which("notify-send"):
         return
-    data = json.loads(raw.decode("utf-8", "replace") or "{}")
     cwd = data.get("cwd") or os.getcwd()
     if data.get("hook_event_name") == "PreToolUse":
         title = "Question waiting"
@@ -33,6 +48,7 @@ def main():
     else:
         title, body = "Finished", f"Session: {cwd}"
     subprocess.run(["notify-send", "-a", "Claude Code", "-u", "critical",
+                    "-h", f"string:x-canonical-private-synchronous:claude-{data.get('session_id', '')}",
                     f"Claude Code: {title}", body], timeout=5)
 
 

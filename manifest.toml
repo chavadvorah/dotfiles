@@ -94,6 +94,11 @@ windows = "{HOME}/.claude/hooks/notify.py"
 linux   = "{HOME}/.claude/hooks/notify.py"
 
 [[file]]
+repo    = "claude/hooks/test_notify.py"        # its tests
+windows = "{HOME}/.claude/hooks/test_notify.py"
+linux   = "{HOME}/.claude/hooks/test_notify.py"
+
+[[file]]
 repo    = "claude/hooks/toast.ps1"             # notify.py's Windows toast
 windows = "{HOME}/.claude/hooks/toast.ps1"
 

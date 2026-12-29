@@ -1,4 +1,5 @@
-# Claude Code hook (Stop, PreToolUse:AskUserQuestion): silent toast, stays until dismissed.
+# Claude Code hook (Stop, PreToolUse:AskUserQuestion): silent toast, stays until dismissed
+# or replaced by the same session's next one. notify.py decides whether to show it.
 # Always exits 0.
 try {
     $raw = [Console]::In.ReadToEnd()
@@ -63,7 +64,11 @@ try {
     $doc = New-Object Windows.Data.Xml.Dom.XmlDocument
     $doc.LoadXml($xml)
     $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show(
-        [Windows.UI.Notifications.ToastNotification]::new($doc))
+    $toast = [Windows.UI.Notifications.ToastNotification]::new($doc)
+    if ($data -and $data.session_id) {
+        $toast.Tag = [string]$data.session_id
+        $toast.Group = 'claude-code'
+    }
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
 } catch {}
 exit 0
